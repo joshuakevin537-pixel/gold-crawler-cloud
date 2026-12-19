@@ -21,6 +21,45 @@ export async function writeStore(store) {
   memo = store; memoAt = Date.now();
 }
 
+// ---- Trade journal: its own file, so the live page stays small ----
+export const JPATH = 'gold-crawler/journal.json';
+export async function readJournal() {
+  try {
+    const r = await get(JPATH, { access: 'private', useCache: false });
+    if (r && r.statusCode === 200) { const j = JSON.parse(await new Response(r.stream).text()); return { trades: j.trades || {}, reports: j.reports || {}, since: j.since }; }
+  } catch { }
+  return { trades: {}, reports: {}, since: null };
+}
+export async function writeJournal(j) {
+  await put(JPATH, JSON.stringify(j), { access: 'private', allowOverwrite: true, addRandomSuffix: false, contentType: 'application/json' });
+  await syncSheet(j);
+}
+// Optional copy to the user's Google Sheet (Apps Script web app URL in GOOGLE_SHEET_URL). Never breaks the site.
+export async function syncSheet(j) {
+  const url = process.env.GOOGLE_SHEET_URL; if (!url) return;
+  try { await fetch(url, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ trades: Object.values(j.trades), reports: Object.values(j.reports) }),
+    redirect: 'follow', signal: AbortSignal.timeout(8000) }); } catch { }
+}
+// Merge the scanner's latest trade list into the journal. Returns true when something changed.
+export function mergeTrades(j, snapshot) {
+  let changed = false;
+  for (const [sym, m] of Object.entries(snapshot?.markets || {})) {
+    for (const h of m?.history || []) {
+      if (!h || !h.setup) continue;
+      const key = `${sym}:${h.side || 'buy'}:${h.setup}`;
+      const row = { key, symbol: sym, side: h.side || 'buy', setup: h.setup, entry: h.entry, sl: h.sl, tp: h.tp, status: h.status,
+        r: h.r ?? null, filled: h.filled || null, closed: h.closed || null, exit: h.exit ?? null };
+      const old = j.trades[key];
+      if (old && ['won', 'lost'].includes(old.status) && !['won', 'lost'].includes(row.status)) continue; // never undo a result
+      if (!old || JSON.stringify(old) !== JSON.stringify(row)) { j.trades[key] = row; changed = true; }
+    }
+  }
+  const keys = Object.keys(j.trades);
+  if (keys.length > 3000) keys.sort((a, b) => j.trades[a].setup.localeCompare(j.trades[b].setup)).slice(0, keys.length - 3000).forEach(k => delete j.trades[k]);
+  if (changed && !j.since) j.since = new Date().toISOString();
+  return changed;
+}
+
 export async function readBody(req) {
   if (req.body && typeof req.body === 'object') return req.body;
   let raw = typeof req.body === 'string' ? req.body : '';

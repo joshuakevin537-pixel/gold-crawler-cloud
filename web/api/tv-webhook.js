@@ -4,7 +4,7 @@
 // Body from a TradingView alert: { secret, symbol, type, entry, sl, tp, time, text? }
 // Answers { ok, new:[keys never seen before] } so the scanner sends each Telegram alert only once.
 import { timingSafeEqual } from 'node:crypto';
-import { readStore, writeStore, readBody } from './_store.js';
+import { readStore, writeStore, readBody, readJournal, writeJournal, mergeTrades } from './_store.js';
 
 const same = (a, b) => { const x = Buffer.from(String(a || '')), y = Buffer.from(String(b || ''));
   return x.length > 0 && x.length === y.length && timingSafeEqual(x, y); };
@@ -53,6 +53,7 @@ export default async function handler(req, res) {
   const snap = body.snapshot && typeof body.snapshot === 'object' && !Array.isArray(body.snapshot);
   if (snap) { store.snapshot = body.snapshot; store.receivedAt = new Date().toISOString(); }
   if (fresh.length || snap) await writeStore(store);
+  if (snap) { try { const j = await readJournal(); if (mergeTrades(j, body.snapshot)) await writeJournal(j); } catch { /* journal must never break the webhook */ } }
   if (fromTv && fresh.length) await telegram(`GOLD CRAWLER (TradingView alert)\n${events[0].text}`);
   return res.status(200).json({ ok: true, new: fresh, saved: fresh.length > 0 || snap });
 }

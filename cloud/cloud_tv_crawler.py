@@ -544,6 +544,10 @@ def report_health(problems, state, now):
     state["health"] = {**h, "broken": True}
 
 
+def iso(t):
+    return t.isoformat() if hasattr(t, "isoformat") else None
+
+
 def html_escape(t):
     return str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -616,8 +620,9 @@ def run_once(force_snapshot=False):
             position=dict(entry=pos["entry"], sl=pos["sl"], tp=pos["tp"]) if pos else None,
             pf=("no closed trades yet" if not done else round(won / lost, 2) if lost else "no losses yet"),
             trades=len(done), sumR=round(sum(h["r"] for h in done), 2),
-            history=[dict(setup=h["setup"].isoformat(), entry=h["entry"], sl=h["sl"], tp=h["tp"], status=h["status"],
-                          r=h["r"]) for h in history][-12:][::-1],
+            history=[dict(setup=h["setup"].isoformat(), side="buy", entry=h["entry"], sl=h["sl"], tp=h["tp"], status=h["status"],
+                          r=h["r"], filled=iso(h.get("filled")), closed=iso(h.get("closed")), exit=h.get("exit"))
+                     for h in history][-12:][::-1],
             candles=[[int(t.timestamp()), round(r.o, d), round(r.h, d), round(r.l, d), round(r.c, d)] for t, r in h4c.iterrows()],
             candles15=[[int(t.timestamp()), round(r.o, d), round(r.h, d), round(r.l, d), round(r.c, d)] for t, r in m15c.iterrows()],
             deals=markers)
