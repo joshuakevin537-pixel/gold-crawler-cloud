@@ -103,6 +103,15 @@
   .jrep .n { order:5; flex-basis:100%; color:var(--dim); font-size:12px; overflow-wrap:anywhere; } .jrep .n:empty { display:none; }
   .jrep button { background:none; border:1px solid var(--line); color:var(--dim); border-radius:8px; padding:4px 8px; font:inherit; font-size:12px; cursor:pointer; min-height:30px; }
   input[type=date] { color-scheme:dark; }
+  .etag { font-style:normal; font-size:10px; font-weight:700; letter-spacing:.04em; padding:2px 6px; border-radius:6px; margin-right:6px; white-space:nowrap; }
+  .etag.ec { background:rgba(232,181,74,.15); color:var(--warn); } .etag.eb { background:rgba(76,195,138,.15); color:var(--up); } .etag.es { background:rgba(229,103,90,.15); color:var(--down); }
+  .lvl { margin-top:10px; background:#111418; border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .lvrow + .lvrow { border-top:1px solid var(--line); margin-top:10px; padding-top:10px; }
+  .lvhead { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
+  .lvgrid { display:grid; grid-template-columns:auto 1fr auto 1fr; gap:6px 12px; font-size:13px; align-items:baseline; }
+  .lvgrid span { color:var(--dim); } .lvgrid b { font-size:16px; font-variant-numeric:tabular-nums; text-align:right; }
+  @media (max-width:400px) { .lvgrid { grid-template-columns:auto 1fr; } }
+  .lvl .note { margin:8px 0 10px; }
   .hist { margin-top:10px; font-size:12px; }
   .hist div { display:flex; gap:8px; padding:5px 0; border-top:1px solid var(--line); font-variant-numeric:tabular-nums; }
   .hist div span:first-child { color:var(--dim); min-width:88px; } .hist div span:last-child { margin-left:auto; }
@@ -133,6 +142,7 @@
   <div class="card">
     <h2>Trade journal</h2>
     <p class="note" style="margin:0 0 10px">Every signal the app gives is saved here by itself, with its result. Add how much you really made each week, and see both side by side.</p>
+    <div class="filters" id="jeng"><button data-e="all" class="on">Both engines</button><button data-e="core">Core buy</button><button data-e="watch">Setup watch</button></div>
     <div class="filters" id="jper"><button data-p="week" class="on">This week</button><button data-p="month">This month</button><button data-p="last">Last month</button><button data-p="all">All</button></div>
     <div class="dim small" id="jrange"></div>
     <div class="grid" id="jstats"></div>
@@ -169,7 +179,7 @@
   </div>
   <div class="card">
     <h2>All signals</h2>
-    <div class="scroll"><table id="jall"><thead><tr><th>Market</th><th>Setup</th><th>Side</th><th>Entry</th><th>Stop</th><th>Status</th><th>Result</th></tr></thead><tbody></tbody></table></div>
+    <div class="scroll"><table id="jall"><thead><tr><th>Market</th><th>Setup</th><th>Engine</th><th>Side</th><th>Entry</th><th>Stop</th><th>Status</th><th>Result</th></tr></thead><tbody></tbody></table></div>
   </div>
 </section>
 
@@ -189,10 +199,14 @@
   <div class="card">
     <h2>How GOLD CRAWLER works</h2>
     <ol class="steps">
-      <li><b>1D plans the direction.</b> Buys only when the last daily close is above its 50-day average.</li>
+      <li><b>1D plans the direction.</b> <em class="etag ec">CORE BUY</em> buys only when the last daily close is above its 50-day average.</li>
       <li><b>4H gives the signal.</b> A 4-hour candle closes above the highest high of the 100 candles before it.</li>
       <li><b>15m executes.</b> A buy limit waits at the broken level for 24 hours. Stop 1 ATR below the level, then it trails 1.5 ATR behind the best 4-hour close. The "target" line is a 2R reference only: the tested exit is the trailing stop.</li>
-      <li><b>Buys only, four markets.</b> Gold (XAUUSD), USDJPY, Bitcoin and Ethereum.</li>
+      <li><b>Two engines, four markets.</b> Gold (XAUUSD), USDJPY, Bitcoin and Ethereum.
+        <em class="etag ec">CORE BUY</em> is the tested breakout buy above.
+        <em class="etag eb">SETUP WATCH</em><em class="etag es">BUY / SELL</em> are your video setups both ways: the daily trend and 4H swings (or a sweep of yesterday's high/low) set the direction,
+        price pulls back into the volume Point of Control plus an untouched FVG or order block, and a strong 15m rejection candle gives the signal.
+        Stop goes behind the zone plus 0.25 ATR; target is the next untaken 4H or daily swing level, at least 1:2.5. You choose which ones to take.</li>
       <li><b>News filter.</b> Gold and USDJPY: no entries 15 minutes either side of high-impact USD (and JPY) news. Crypto ignores news. VWAP and volume are shown for information only.</li>
       <li><b>Runs in the cloud.</b> A free scanner checks every 15 minutes, posts setups here and sends them to your Telegram, even with your MacBook off. It places no trades: you decide and trade by hand.</li>
     </ol>
@@ -213,7 +227,7 @@ const tabs = () => { const t = (location.hash || '#live').slice(1);
 addEventListener('hashchange', tabs); tabs();
 
 const ago = t => { const s = (Date.now() - new Date(t)) / 1000; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 172800 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
-const SYMS = ['XAUUSD', 'USDJPY', 'BTCUSD', 'ETHUSD'];
+const SYMS = ['XAUUSD', 'USDJPY', 'BTCUSD', 'ETHUSD'];   // extra markets (SETUP WATCH only) are added when the scanner sends them
 const NAMES = { XAUUSD: 'Gold', USDJPY: 'Dollar / Yen', BTCUSD: 'Bitcoin', ETHUSD: 'Ethereum' };
 const LC = window.LightweightCharts, CH = {}, M = {}, VIEW = {};
 const esc = t => String(t).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
@@ -236,13 +250,14 @@ async function heartbeat() {
 }
 const STATUS = { waiting: ['Waiting', 'meh'], open: ['Open', 'good'], won: ['Won', 'good'], lost: ['Lost', 'bad'], expired: ['Not filled', 'dim'], replaced: ['Replaced', 'dim'] };
 
-$('markets').innerHTML = SYMS.map(s => `<div class="card" id="c-${s}">
-  <div class="mhead"><span class="sym">${s}</span><span class="dim small">${NAMES[s]}</span><span class="chip" id="t-${s}">—</span><span class="px" id="p-${s}">—</span>
+const cardHTML = s => `<div class="card" id="c-${s}">
+  <div class="mhead"><span class="sym">${s}</span><span class="dim small" id="n-${s}">${esc(NAMES[s] || '')}</span><span class="chip" id="t-${s}">—</span><span class="px" id="p-${s}">—</span>
     <span class="mtools"><button class="ibtn" data-act="info" aria-label="Info for ${s}" title="Info">Info</button><button class="ibtn ebtn" data-act="open" aria-label="Show ${s} full screen" title="Full screen">⤢</button><button class="ibtn xbtn" data-act="close" aria-label="Close" title="Close">✕</button></span></div>
   <div class="mstate dim" id="s-${s}">Waiting for the first scan…</div>
   <div class="chart" id="g-${s}"></div>
-  <div class="legend"><span><i style="border-color:#e8b54a;border-top-style:dashed"></i>Buy limit</span><span><i style="border-color:#3b82f6"></i>Entry</span><span><i style="border-color:#e5675a"></i>Stop</span><span><i style="border-color:#4cc38a"></i>Target (2R ref)</span><span><i style="border-color:#8b8b8b;border-top-style:dotted"></i>Breakout level</span>
+  <div class="legend"><span><i style="border-color:#4cc38a"></i>Buy entry</span><span><i style="border-color:#e5675a"></i>Sell entry</span><span><i style="border-color:#ff6b6b;border-top-style:dashed"></i>Stop</span><span><i style="border-color:#2fd38a;border-top-style:dashed"></i>Target</span><span><i style="border-color:#e8b54a;border-top-style:dashed"></i>Core buy limit</span><span><i style="border-color:#8ab4ff;border-top-style:dotted"></i>Watch zone</span><span><i style="border-color:#8b8b8b;border-top-style:dotted"></i>Breakout</span>
     <span class="tabs2" id="v-${s}"><button data-v="4h" class="on">4H</button><button data-v="15m">15m</button></span></div>
+  <div class="lvl" id="lv-${s}" hidden></div>
   <div class="mgrid">
     <div class="kv"><span>Spread / limit</span><b id="sp-${s}">—</b></div>
     <div class="kv"><span>Session VWAP</span><b id="vw-${s}">—</b></div>
@@ -252,10 +267,21 @@ $('markets').innerHTML = SYMS.map(s => `<div class="card" id="c-${s}">
     <div class="kv"><span>News filter</span><b id="nw-${s}">—</b></div>
   </div>
   <div class="info" id="i-${s}" hidden></div>
-  <div class="hist" id="h-${s}"></div></div>`).join('');
+  <div class="hist" id="h-${s}"></div></div>`;
 document.body.insertAdjacentHTML('beforeend', '<div class="toast" id="toast"></div>');
-SYMS.forEach(s => $('v-' + s).onclick = e => { const v = e.target.dataset.v; if (!v) return; VIEW[s] = v;
-  [...$('v-' + s).children].forEach(b => b.classList.toggle('on', b.dataset.v === v)); if (CH[s]) CH[s].fitted = false; drawCard(s, M[s]); });
+function initCard(s) {
+  $('v-' + s).onclick = e => { const v = e.target.dataset.v; if (!v) return; VIEW[s] = v;
+    [...$('v-' + s).children].forEach(b => b.classList.toggle('on', b.dataset.v === v)); if (CH[s]) CH[s].fitted = false; drawCard(s, M[s]); };
+  $('c-' + s).querySelector('.mhead').onclick = e => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'info') return showInfo(s);
+    if (act === 'close') return closeCard();
+    if (act === 'open' || e.target.closest('.sym, .dim')) return openCard(s);
+  };
+  $('lv-' + s).onclick = e => { if (e.target.dataset.copy !== undefined) copyLevels(s); };
+}
+function addCard(s) { if ($('c-' + s)) return; $('markets').insertAdjacentHTML('beforeend', cardHTML(s)); if (!SYMS.includes(s)) SYMS.push(s); initCard(s); }
+$('markets').innerHTML = SYMS.map(cardHTML).join('');
 
 // ---- tap a card to see it alone (full screen), Info panel, Share ----
 let BIG = null;
@@ -282,16 +308,11 @@ function showInfo(sym, on) {
   $('c-' + sym).querySelector('[data-act=info]').classList.toggle('on', on);
   if (on) box.innerHTML = infoHTML(sym, M[sym]);
 }
-SYMS.forEach(s => $('c-' + s).querySelector('.mhead').onclick = e => {
-  const act = e.target.closest('[data-act]')?.dataset.act;
-  if (act === 'info') return showInfo(s);
-  if (act === 'close') return closeCard();
-  if (act === 'open' || e.target.closest('.sym, .dim')) return openCard(s);
-});
+SYMS.forEach(initCard);
 function infoFacts(sym, m) {
   if (!m || !m.available) return null;
   const d = m.digits ?? 2, f = x => num(x, d), live = $('p-' + sym).textContent.replace(/,/g, ''), px = Number(live) || m.price;
-  const rows = [['Price now', f(px)], ['Daily trend', m.trend === 'UP' ? 'UP: buys allowed' : (m.trend || '?') + ': no buys']];
+  const rows = [['Price now', f(px)], ['Daily trend (core)', m.trend === 'UP' ? 'UP: core buys allowed' : (m.trend || '?') + ': no core buys'], ['Watch bias', m.watchBias || 'none']];
   if (m.bid) rows.push(['Bid / ask', f(m.bid) + ' / ' + f(m.ask)]);
   rows.push(['Spread / limit', f(m.spread) + ' / ' + (m.spreadLimit > 0 ? f(m.spreadLimit) : '—')]);
   if (m.buyLevel) { const gap = m.buyLevel - px; rows.push(['Breakout level', f(m.buyLevel)],
@@ -299,6 +320,9 @@ function infoFacts(sym, m) {
   if (m.atr) rows.push(['4H ATR (stop size)', f(m.atr)]);
   if (m.pending) { const risk = m.pending.price - m.pending.sl;
     rows.push(['Buy limit', f(m.pending.price)], ['Stop', f(m.pending.sl)], ['Target (2R ref)', f(m.pending.tp)], ['Risk per unit', f(risk)]); }
+  if (m.watch) { const w = m.watch, sg = w.side === 'sell' ? -1 : 1, r = sg * (px - w.entry) / Math.abs(w.entry - w.sl);
+    rows.push(['Setup watch', w.side.toUpperCase() + ' since ' + when(w.since)], ['Watch entry', f(w.entry)], ['Watch stop', f(w.sl)], ['Watch target', f(w.tp) + ' (1:' + w.rr + ')'], ['Watch result now', (r >= 0 ? '+' : '') + r.toFixed(2) + 'R']); }
+  else if (m.watchZone) rows.push(['Watching', `${m.watchZone.side} zone ${f(m.watchZone.lo)}–${f(m.watchZone.hi)} (${m.watchZone.kind} + PoC)`]);
   if (m.position) { const risk = m.position.entry - m.position.sl, r = risk > 0 ? (px - m.position.entry) / risk : 0;
     rows.push(['Entry', f(m.position.entry)], ['Stop (trailing)', f(m.position.sl)], ['Target (2R ref)', f(m.position.tp)], ['Open result', (r >= 0 ? '+' : '') + r.toFixed(2) + 'R']); }
   rows.push(['Session VWAP', m.vwap ? f(m.vwap) + (px >= m.vwap ? ' (price above)' : ' (price below)') : 'no volume'],
@@ -325,6 +349,29 @@ async function copyCard(sym) { try { await navigator.clipboard.writeText(infoTex
 async function shareCard(sym) { const text = infoText(sym);
   if (navigator.share) { try { await navigator.share({ title: 'GOLD CRAWLER · ' + sym, text }); } catch { } } else copyCard(sym); }
 
+const engTag = h => h.engine === 'watch' ? `<em class="etag ${h.side === 'sell' ? 'es' : 'eb'}">WATCH</em>` : '<em class="etag ec">CORE</em>';
+const tagged = t => esc(t).replace(/^\[(CORE BUY|SETUP WATCH - (BUY|SELL))\]/, (x, a, b) => `<em class="etag ${b === 'SELL' ? 'es' : b === 'BUY' ? 'eb' : 'ec'}">${a}</em>`);
+function levelsFor(sym, m) {
+  const out = [];
+  if (m?.watch) { const w = m.watch; out.push({ tag: 'SETUP WATCH · ' + w.side.toUpperCase(), cls: w.side === 'sell' ? 'es' : 'eb', side: w.side.toUpperCase(),
+    entry: w.entry, sl: w.sl, tp: w.tp, rr: w.rr, note: `Target: ${w.tpWhy}. ${w.why[0].toUpperCase() + w.why.slice(1)}; ${w.zone}.`, since: w.since }); }
+  if (m?.position) { const p = m.position; out.push({ tag: 'CORE BUY · OPEN', cls: 'ec', side: 'BUY', entry: p.entry, sl: p.sl, tp: p.tp,
+    rr: Math.round(Math.abs(p.tp - p.entry) / Math.abs(p.entry - p.sl) * 10) / 10, note: 'Stop trails 1.5 ATR behind the best 4H close; target is a 2R guide.' }); }
+  else if (m?.pending) { const p = m.pending; out.push({ tag: 'CORE BUY · LIMIT', cls: 'ec', side: 'BUY LIMIT', entry: p.price, sl: p.sl, tp: p.tp, rr: 2,
+    note: 'Buy limit at the broken level, valid until ' + when(p.until) + '.' }); }
+  return out;
+}
+function levelsBox(sym, m, d) {
+  const box = $('lv-' + sym), L = levelsFor(sym, m);
+  box.hidden = !L.length; if (!L.length) return;
+  box.innerHTML = L.map(x => `<div class="lvrow"><div class="lvhead"><em class="etag ${x.cls}">${esc(x.tag)}</em>${x.since ? `<span class="dim small">${when(x.since)}</span>` : ''}</div>
+    <div class="lvgrid"><span>Entry</span><b>${num(x.entry, d)}</b><span>Stop (SL)</span><b class="bad">${num(x.sl, d)}</b><span>Target (TP)</span><b class="good">${num(x.tp, d)}</b><span>Reward : risk</span><b>1 : ${x.rr}</b></div>
+    <p class="note">${esc(x.note)}</p></div>`).join('') + '<button class="btn" data-copy>Copy levels</button>';
+}
+async function copyLevels(sym) {
+  const m = M[sym], d = m?.digits ?? 2, txt = levelsFor(sym, m).map(x => `${x.side} ${sym} [${x.tag}]\nEntry ${num(x.entry, d)}\nSL ${num(x.sl, d)}\nTP ${num(x.tp, d)} (1:${x.rr})`).join('\n\n');
+  try { await navigator.clipboard.writeText(txt.replace(/,/g, '')); toast('Levels copied'); } catch { toast('Could not copy'); }
+}
 function chartFor(sym) {
   if (CH[sym] || !LC) return CH[sym];
   const chart = LC.createChart($('g-' + sym), { autoSize: true,
@@ -332,8 +379,12 @@ function chartFor(sym) {
     grid: { vertLines: { color: '#1b1f25' }, horzLines: { color: '#1b1f25' } },
     rightPriceScale: { borderColor: '#262a31' }, timeScale: { borderColor: '#262a31', timeVisible: true },
     handleScroll: { vertTouchDrag: false }, crosshair: { mode: 1 } });
+  const zone = col => chart.addBaselineSeries({ baseValue: { type: 'price', price: 0 }, lineWidth: 1, priceLineVisible: false, lastValueVisible: false,
+    crosshairMarkerVisible: false,
+    topLineColor: 'rgba(0,0,0,0)', bottomLineColor: 'rgba(0,0,0,0)', topFillColor1: col, topFillColor2: col, bottomFillColor1: col, bottomFillColor2: col });
+  const zTp = zone('rgba(47,211,138,0.16)'), zSl = zone('rgba(255,107,107,0.16)');
   const series = chart.addCandlestickSeries({ upColor: '#4cc38a', downColor: '#e5675a', borderVisible: false, wickUpColor: '#4cc38a', wickDownColor: '#e5675a' });
-  return CH[sym] = { chart, series, lines: [], fitted: false, last: null };
+  return CH[sym] = { chart, series, zTp, zSl, lines: [], fitted: false, last: null };
 }
 
 function drawCard(sym, m) {
@@ -346,7 +397,8 @@ function drawCard(sym, m) {
   const d = m.digits ?? 2;
   $('t-' + sym).textContent = 'trend ' + (m.trend || '?'); $('t-' + sym).style.color = m.trend === 'UP' ? 'var(--up)' : m.trend === 'DOWN' ? 'var(--down)' : '';
   $('s-' + sym).textContent = m.state || '—';
-  $('s-' + sym).style.color = /IN A BUY/.test(m.state) ? 'var(--up)' : /LIMIT/.test(m.state) ? 'var(--warn)' : /DOWN/.test(m.state) ? 'var(--down)' : '';
+  $('s-' + sym).style.color = /WATCH SELL/.test(m.state) ? 'var(--down)' : /IN A BUY|WATCH BUY/.test(m.state) ? 'var(--up)' : /LIMIT/.test(m.state) ? 'var(--warn)' : '';
+  levelsBox(sym, m, d);
   quote(sym, m.bid, m.ask, m.spreadLimit, d);
   $('vw-' + sym).innerHTML = m.vwap ? `${num(m.vwap, d)} <span class="${m.price >= m.vwap ? 'good' : 'bad'}">${m.price >= m.vwap ? '▲' : '▼'}</span>` : '<span class="dim">no volume</span>';
   $('vo-' + sym).textContent = m.volRatio ? m.volRatio.toFixed(1) + '× normal' : '—';
@@ -354,8 +406,8 @@ function drawCard(sym, m) {
   $('pf-' + sym).innerHTML = m.trades ? `<span class="${m.sumR >= 0 ? 'good' : 'bad'}">${m.sumR >= 0 ? '+' : ''}${m.sumR}R</span> <span class="dim small">${m.trades} trades</span>` : '<span class="dim">no trades</span>';
   $('nw-' + sym).textContent = !m.news ? 'Off (crypto)' : (m.newsText || 'On');
   $('nw-' + sym).style.color = /PAUSED/.test(m.newsText) ? 'var(--down)' : '';
-  $('h-' + sym).innerHTML = (m.history || []).slice(0, 5).map(h => { const [txt, cls] = STATUS[h.status] || [h.status, ''];
-    return `<div><span>${when(h.setup)}</span><span>Buy ${num(h.entry, d)} · SL ${num(h.sl, d)}</span><span class="${cls}">${txt}${h.r !== null && h.r !== undefined ? ' ' + (h.r > 0 ? '+' : '') + h.r + 'R' : ''}</span></div>`; }).join('');
+  $('h-' + sym).innerHTML = (m.history || []).slice(0, 6).map(h => { const [txt, cls] = STATUS[h.status] || [h.status, ''];
+    return `<div><span>${when(h.setup)}</span><span>${engTag(h)} ${h.side === 'sell' ? 'Sell' : 'Buy'} ${num(h.entry, d)} · SL ${num(h.sl, d)}</span><span class="${cls}">${txt}${h.r !== null && h.r !== undefined ? ' ' + (h.r > 0 ? '+' : '') + h.r + 'R' : ''}</span></div>`; }).join('');
   const c = chartFor(sym); if (!c) return;
   const v15 = VIEW[sym] === '15m', raw = (v15 ? m.candles15 : m.candles) || [];
   const candles = raw.map(([time, open, high, low, close]) => ({ time, open, high, low, close }));
@@ -364,14 +416,29 @@ function drawCard(sym, m) {
   c.series.setData(candles);
   const barAt = t => { let b = null; for (const k of candles) { if (k.time <= t) b = k.time; else break; } return b; };
   c.series.setMarkers((m.deals || []).map(x => { const time = barAt(x.t); if (time === null) return null;
-    return x.kind === 'in' ? { time, position: 'belowBar', shape: 'arrowUp', color: '#3b82f6', text: 'Buy' }
+    return x.kind === 'in' ? (x.side === 'sell' ? { time, position: 'aboveBar', shape: 'arrowDown', color: '#e5675a', text: 'Sell' }
+      : { time, position: 'belowBar', shape: 'arrowUp', color: '#4cc38a', text: 'Buy' })
       : { time, position: 'aboveBar', shape: 'arrowDown', color: x.r > 0 ? '#4cc38a' : '#e5675a', text: (x.r > 0 ? '+' : '') + x.r + 'R' }; })
     .filter(Boolean).sort((a, b) => a.time - b.time));
   c.lines.forEach(l => c.series.removePriceLine(l)); c.lines = [];
   const S = LC.LineStyle, add = (price, color, style, title) => { if (price > 0) c.lines.push(c.series.createPriceLine({ price, color, lineWidth: 2, lineStyle: style, axisLabelVisible: true, title })); };
-  if (m.pending) { add(m.pending.price, '#e8b54a', S.Dashed, 'Buy limit'); add(m.pending.sl, '#e5675a', S.Solid, 'Stop'); add(m.pending.tp, '#4cc38a', S.Solid, 'Target 2R'); }
-  if (m.position) { add(m.position.entry, '#3b82f6', S.Solid, 'Entry'); add(m.position.sl, '#e5675a', S.Solid, 'Stop'); add(m.position.tp, '#4cc38a', S.Solid, 'Target 2R'); }
+  if (m.pending) { add(m.pending.price, '#e8b54a', S.Dashed, 'Core buy limit'); add(m.pending.sl, '#ff6b6b', S.Dashed, 'Core SL'); add(m.pending.tp, '#2fd38a', S.Dashed, 'Core TP 2R'); }
+  if (m.position) { add(m.position.entry, '#4cc38a', S.Solid, 'Core entry'); add(m.position.sl, '#ff6b6b', S.Dashed, 'Core SL'); add(m.position.tp, '#2fd38a', S.Dashed, 'Core TP 2R'); }
+  const w = m.watch;
+  if (w) { const sell = w.side === 'sell'; add(w.entry, sell ? '#e5675a' : '#4cc38a', S.Solid, (sell ? 'SELL' : 'BUY') + ' entry');
+    add(w.sl, '#ff6b6b', S.Dashed, 'SL'); add(w.tp, '#2fd38a', S.Dashed, 'TP 1:' + w.rr); }
+  else if (m.watchZone) { const z = m.watchZone, t = z.side === 'sell' ? 'Sell zone' : 'Buy zone';
+    add(z.hi, '#8ab4ff', S.Dotted, t); add(z.lo, '#8ab4ff', S.Dotted, t); }
   if (!m.pending && !m.position && m.buyLevel) add(m.buyLevel, '#8b8b8b', S.Dotted, 'Breakout');
+  // shaded reward (green) and risk (red) zones from the signal to now
+  const zt = w ? { entry: w.entry, sl: w.sl, tp: w.tp, from: Date.parse(w.since) / 1000 }
+    : m.position ? { entry: m.position.entry, sl: m.position.sl, tp: m.position.tp, from: null } : null;
+  if (zt && candles.length) {
+    let from = zt.from ? barAt(zt.from) : null; if (from === null) from = candles[Math.max(0, candles.length - 40)].time;
+    const span = candles.filter(k => k.time >= from);
+    c.zTp.applyOptions({ baseValue: { type: 'price', price: zt.entry } }); c.zSl.applyOptions({ baseValue: { type: 'price', price: zt.entry } });
+    c.zTp.setData(span.map(k => ({ time: k.time, value: zt.tp }))); c.zSl.setData(span.map(k => ({ time: k.time, value: zt.sl })));
+  } else { c.zTp.setData([]); c.zSl.setData([]); }
   if (!c.fitted && candles.length) { c.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, candles.length - (c.wide ? 120 : 60)), to: candles.length + 3 }); c.fitted = true; }
   if (!$('i-' + sym).hidden) $('i-' + sym).innerHTML = infoHTML(sym, m);
 }
@@ -406,7 +473,8 @@ async function load() {
       $('mode').textContent = s.mode || '—'; $('sess').textContent = sessionNow();
       $('entry').textContent = s.entry || '—';
     }
-    $('events').innerHTML = (j.events || []).length ? j.events.slice(0, 40).map(e => `<div class="ev"><time>${when(e.t)}${e.symbol ? ' · ' + esc(e.symbol) : ''}</time>${esc(e.text)}</div>`).join('') : 'Nothing yet.';
+    $('events').innerHTML = (j.events || []).length ? j.events.slice(0, 40).map(e => `<div class="ev"><time>${when(e.t)}${e.symbol ? ' · ' + esc(e.symbol) : ''}</time>${tagged(e.text)}</div>`).join('') : 'Nothing yet.';
+    Object.keys(s?.markets || {}).forEach(k => { if (s.markets[k]?.name) NAMES[k] = NAMES[k] || s.markets[k].name; addCard(k); });
     SYMS.forEach(sym => { M[sym] = s?.markets?.[sym]; try { drawCard(sym, M[sym]); } catch (e) { console.error(e); } });
     quotes();
   } catch (e) { $('seen').innerHTML = '<span class="dot" style="background:var(--down)"></span>Could not reach the server. Retrying…'; setTimeout(load, 15000); }
@@ -439,7 +507,7 @@ fetch('/results.json').then(r => r.json()).then(j => {
 </script>
 <script>
 // ================= Trade journal =================
-const J = { trades: [], reports: null, since: null, per: 'week', key: localStorage.getItem('jkey') || '' };
+const J = { trades: [], reports: null, since: null, per: 'week', eng: 'all', key: localStorage.getItem('jkey') || '' };
 const money = x => (x < 0 ? '−$' : '$') + Math.abs(x).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const rTxt = x => (x > 0 ? '+' : '') + (Math.round(x * 100) / 100) + 'R';
 const dayStr = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -454,13 +522,14 @@ function period(p) {
 }
 function jStats(a, b) {
   const inP = t => { const x = new Date(t); return x >= a && x < b; };
-  const sig = J.trades.filter(t => inP(t.setup));
-  const done = J.trades.filter(t => (t.status === 'won' || t.status === 'lost') && inP(t.closed || t.setup));
+  const T = J.trades.filter(t => J.eng === 'all' || (t.engine || 'core') === J.eng);
+  const sig = T.filter(t => inP(t.setup));
+  const done = T.filter(t => (t.status === 'won' || t.status === 'lost') && inP(t.closed || t.setup));
   const R = done.map(t => Number(t.r) || 0), w = R.filter(x => x > 0), l = R.filter(x => x <= 0);
   const gw = w.reduce((s, x) => s + x, 0), gl = -l.reduce((s, x) => s + x, 0);
   return { sig, done, won: w.length, lost: l.length, sumR: R.reduce((s, x) => s + x, 0), pf: gl > 0 ? gw / gl : (gw > 0 ? Infinity : null),
     filled: sig.filter(t => t.filled || ['open', 'won', 'lost'].includes(t.status)).length,
-    open: J.trades.filter(t => t.status === 'open').length, waiting: J.trades.filter(t => t.status === 'waiting').length,
+    open: T.filter(t => t.status === 'open').length, waiting: T.filter(t => t.status === 'waiting').length,
     best: R.length ? Math.max(...R) : null, worst: R.length ? Math.min(...R) : null };
 }
 const kv = (k, v, cls = '') => `<div class="kv"><span>${esc(k)}<\/span><b class="${cls}">${v}<\/b><\/div>`;
@@ -472,12 +541,12 @@ function drawJournal() {
     + kv('Signal result', x.done.length ? rTxt(x.sumR) : '—', x.sumR > 0 ? 'good' : x.sumR < 0 ? 'bad' : '')
     + kv('Profit factor', x.pf === null ? '—' : x.pf === Infinity ? 'no losses' : x.pf.toFixed(2))
     + kv('Best / worst', x.best === null ? '—' : `${rTxt(x.best)} / ${rTxt(x.worst)}`) + kv('Open now / waiting', `${x.open} / ${x.waiting}`);
-  $('jmk').querySelector('tbody').innerHTML = SYMS.map(s => { const sg = x.sig.filter(t => t.symbol === s), d = x.done.filter(t => t.symbol === s);
+  $('jmk').querySelector('tbody').innerHTML = [...new Set([...SYMS, ...J.trades.map(t => t.symbol)])].map(s => { const sg = x.sig.filter(t => t.symbol === s), d = x.done.filter(t => t.symbol === s);
     const r = d.reduce((q, t) => q + (Number(t.r) || 0), 0);
     return `<tr><td>${s}<\/td><td>${sg.length}<\/td><td>${sg.filter(t => t.filled || ['open', 'won', 'lost'].includes(t.status)).length}<\/td><td>${d.filter(t => t.r > 0).length}<\/td><td>${d.filter(t => !(t.r > 0)).length}<\/td><td class="${r > 0 ? 'good' : r < 0 ? 'bad' : ''}">${d.length ? rTxt(r) : '—'}<\/td><\/tr>`; }).join('');
-  $('jall').querySelector('tbody').innerHTML = J.trades.length ? J.trades.slice(0, 200).map(t => { const [txt, cls] = STATUS[t.status] || [t.status, ''], d = t.symbol === 'USDJPY' ? 3 : 2;
-    return `<tr><td>${esc(t.symbol)}<\/td><td>${when(t.setup)}<\/td><td class="${t.side === 'sell' ? 'bad' : 'good'}">${t.side === 'sell' ? 'Sell' : 'Buy'}<\/td><td>${num(t.entry, d)}<\/td><td>${num(t.sl, d)}<\/td><td class="${cls}">${txt}<\/td><td class="${t.r > 0 ? 'good' : t.r < 0 ? 'bad' : ''}">${t.r === null || t.r === undefined ? '' : rTxt(t.r)}<\/td><\/tr>`; }).join('')
-    : '<tr><td colspan="7" class="dim">No signals saved yet. They appear after the next cloud scan.<\/td><\/tr>';
+  $('jall').querySelector('tbody').innerHTML = J.trades.length ? J.trades.filter(t => J.eng === 'all' || (t.engine || 'core') === J.eng).slice(0, 200).map(t => { const [txt, cls] = STATUS[t.status] || [t.status, ''], d = t.symbol === 'USDJPY' ? 3 : 2;
+    return `<tr><td>${esc(t.symbol)}<\/td><td>${when(t.setup)}<\/td><td>${engTag(t)}<\/td><td class="${t.side === 'sell' ? 'bad' : 'good'}">${t.side === 'sell' ? 'Sell' : 'Buy'}<\/td><td>${num(t.entry, d)}<\/td><td>${num(t.sl, d)}<\/td><td class="${cls}">${txt}<\/td><td class="${t.r > 0 ? 'good' : t.r < 0 ? 'bad' : ''}">${t.r === null || t.r === undefined ? '' : rTxt(t.r)}<\/td><\/tr>`; }).join('')
+    : '<tr><td colspan="8" class="dim">No signals saved yet. They appear after the next cloud scan.<\/td><\/tr>';
   const mine = !!J.reports; $('jlock').hidden = mine; $('jmine').hidden = !mine;
   if (!mine) return;
   const reps = J.reports.filter(r => { const d = fromDay(r.week); return d >= a && d < b; });
@@ -502,6 +571,7 @@ async function jPost(body) {
   const r = await fetch('/api/journal', { method: 'POST', headers: { 'content-type': 'application/json', 'X-Journal-Key': J.key }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Could not save'); return j;
 }
+$('jeng').onclick = e => { const v = e.target.dataset.e; if (!v) return; J.eng = v; [...$('jeng').children].forEach(b => b.classList.toggle('on', b.dataset.e === v)); drawJournal(); };
 $('jper').onclick = e => { const p = e.target.dataset.p; if (!p) return; J.per = p; [...$('jper').children].forEach(b => b.classList.toggle('on', b.dataset.p === p)); drawJournal(); };
 $('jun').onclick = async () => { J.key = $('jpw').value.trim(); $('jlockmsg').textContent = 'Checking…';
   try { await jPost({ check: true }); localStorage.setItem('jkey', J.key); $('jpw').value = ''; $('jlockmsg').textContent = ''; await loadJournal(); }
@@ -527,8 +597,8 @@ function download(name, rows) {
   const blob = new Blob([rows.map(r => r.map(csvCell).join(',')).join('\n')], { type: 'text/csv' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
-$('jcsv1').onclick = () => download('gold-crawler-signals.csv', [['Market', 'Side', 'Setup (UTC)', 'Entry', 'Stop', 'Target 2R', 'Status', 'Filled (UTC)', 'Closed (UTC)', 'Exit', 'Result R'],
-  ...J.trades.map(t => [t.symbol, t.side, t.setup, t.entry, t.sl, t.tp, t.status, t.filled, t.closed, t.exit, t.r])]);
+$('jcsv1').onclick = () => download('gold-crawler-signals.csv', [['Market', 'Engine', 'Side', 'Setup (UTC)', 'Entry', 'Stop', 'Target', 'Status', 'Filled (UTC)', 'Closed (UTC)', 'Exit', 'Result R'],
+  ...J.trades.map(t => [t.symbol, t.engine === 'watch' ? 'SETUP WATCH' : 'CORE BUY', t.side, t.setup, t.entry, t.sl, t.tp, t.status, t.filled, t.closed, t.exit, t.r])]);
 $('jcsv2').onclick = () => { if (!J.reports) return toast('Unlock your reports first'); download('gold-crawler-weekly-reports.csv', [['Week starting', 'Made ($)', 'Trades taken', 'Notes'], ...J.reports.map(r => [r.week, r.made, r.taken, r.notes])]); };
 loadJournal(); setInterval(loadJournal, 10 * 60 * 1000);
 

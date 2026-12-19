@@ -20,6 +20,7 @@ Environment:
   VERCEL_WEBHOOK_URL                     e.g. https://gold-crawler-live.vercel.app/api/tv-webhook
   WEBHOOK_SECRET                         same value as on Vercel
   CONFIRM_30M=1                          use the 30-minute confirmation entry
+  EXTRA_MARKETS=EURUSD,GBPUSD,US100,AAPL extra markets for the SETUP WATCH engine (off when empty)
   DRY_RUN=1                              print what would be sent, send nothing
 """
 import json
@@ -54,6 +55,15 @@ MARKETS = {
     "BTCUSD": dict(name="Bitcoin", digits=2, news=(), binance="BTCUSDT", yahoo="BTC-USD", fx=False),
     "ETHUSD": dict(name="Ethereum", digits=2, news=(), binance="ETHUSDT", yahoo="ETH-USD", fx=False),
 }
+# Optional extra markets, SETUP WATCH engine only (GitHub repo variable EXTRA_MARKETS, e.g. "EURUSD,GBPUSD,US100,AAPL").
+EXTRA_KNOWN = {
+    "EURUSD": dict(name="Euro / Dollar", digits=5, news=("USD", "EUR"), yahoo="EURUSD=X", spot="EUR/USD", fx=True),
+    "GBPUSD": dict(name="Pound / Dollar", digits=5, news=("USD", "GBP"), yahoo="GBPUSD=X", spot="GBP/USD", fx=True),
+    "US100": dict(name="Nasdaq 100", digits=2, news=("USD",), yahoo="^NDX", fx=True),
+}
+for _x in [x.strip().upper() for x in os.getenv("EXTRA_MARKETS", "").split(",") if x.strip()]:
+    if _x not in MARKETS:
+        MARKETS[_x] = dict(EXTRA_KNOWN.get(_x) or dict(name=_x + " (stock)", digits=2, news=("USD",), yahoo=_x, fx=True), core=False)
 NY = ZoneInfo("America/New_York")
 KLA = ZoneInfo("Africa/Kampala")
 UA = {"User-Agent": "Mozilla/5.0 (GOLD CRAWLER signal scanner)"}
@@ -157,6 +167,8 @@ def load_market(sym, cfg):
         h4, d1 = resample_ny(h1, 4), resample_ny(h1, 24)
         source = "Yahoo " + cfg["yahoo"]
         try:
+            if not cfg.get("spot"):
+                raise ValueError("no live quote feed")
             bid, ask, qt = spot_quote(cfg["spot"])
         except Exception:
             bid = ask = float(m15["c"].iloc[-1]); qt = m15.index[-1].timestamp()
@@ -256,7 +268,8 @@ def simulate(sym, cfg, d1, h4, m15, now, news):
 
     def ev(kind, t, text, **data):
         key = f"{sym}:{kind}:{int(data.get('setup', t).timestamp())}:{int(t.timestamp())}"
-        events.append(dict(key=key, symbol=sym, type=kind, t=t.isoformat(), text=text,
+        data["engine"] = "core"
+        events.append(dict(key=key, symbol=sym, type=kind, t=t.isoformat(), text="[CORE BUY] " + text,
                            data={k: (v.isoformat() if isinstance(v, pd.Timestamp) else v) for k, v in data.items()}))
 
     def on_4h(row):
@@ -336,6 +349,241 @@ def simulate(sym, cfg, d1, h4, m15, now, news):
     return events, history, live
 
 
+
+# ---------------------------------------------------------------- engine 2: SETUP WATCH (buys AND sells)
+# The user's video setups (user's decision, 20 Dec 2026; backtest numbers in TRADING.md):
+#   Bias at each 4H close: daily close vs 50 SMA + 4H swing structure (HH/HL or LH/LL), or a sweep of the
+#     previous day's low/high that a 4H candle rejects back inside (lasts 24 h).
+#   Zone: Point of Control (most-traded price) of the last 4H impulse leg + an untouched 30m FVG / order block
+#     within 0.3 ATR of it. A 15m close through the zone cancels it.
+#   Signal: a strong 15m rejection candle in the zone, in the bias direction. Entry = its close.
+#   Stop: behind the zone / rejection wick + 0.25 ATR(4H). Target: nearest untaken 4H or daily swing level
+#     (or the previous day's high/low) giving at least 1:2.5; else 2.5R.
+W_PIV, W_SWEEP_BARS, W_CONF_ATR, W_MIN_LEG_ATR, W_SL_BUF, W_MIN_RR, W_SMA = 3, 6, 0.3, 2.0, 0.25, 2.5, 50
+
+
+def pivots(h, l, k):
+    n = len(h)
+    ph = np.zeros(n, bool); pl = np.zeros(n, bool)
+    for i in range(k, n - k):
+        if h[i] == h[i - k:i + k + 1].max() and h[i] > h[i - k:i].max():
+            ph[i] = True
+        if l[i] == l[i - k:i + k + 1].min() and l[i] < l[i - k:i].min():
+            pl[i] = True
+    return ph, pl
+
+
+def setup_watch(sym, cfg, d1, h4, m15, now, news):
+    """Replays the two-way SETUP WATCH rules over the 15m history. Returns (events, history, live)."""
+    d = cfg["digits"]
+    h4 = closed(h4, 240, now).copy(); d1 = closed(d1, 1440, now).copy(); m15 = closed(m15, 15, now)
+    if len(h4) < 60 or len(d1) < W_SMA + 2 or len(m15) < 200:
+        return [], [], dict(pos=None, zone=None, bias=0, why="")
+    h4["atr"] = wilder_atr(h4)
+    H0 = h4.index; H1 = H0 + pd.Timedelta(hours=4)
+    hh, hl, hc, ho, ha = (h4[c].values.astype(float) for c in ("h", "l", "c", "o", "atr"))
+    D0 = d1.index; D1 = D0 + pd.Timedelta(days=1)
+    dh, dl, dc = d1["h"].values.astype(float), d1["l"].values.astype(float), d1["c"].values.astype(float)
+    dsma = d1["c"].rolling(W_SMA).mean().values
+    ph, pl = pivots(hh, hl, W_PIV)
+    dph, dpl = pivots(dh, dl, 2)
+    di = np.searchsorted(D1.values, H0.values, side="right") - 1          # last completed day
+    cd = np.searchsorted(D0.values, H0.values, side="right") - 1          # day the 4H candle belongs to
+    day_lo = np.empty(len(h4)); day_hi = np.empty(len(h4)); prev, lo_, hi_ = None, np.inf, -np.inf
+    for j in range(len(h4)):
+        if cd[j] != prev:
+            prev, lo_, hi_ = cd[j], np.inf, -np.inf
+        lo_, hi_ = min(lo_, hl[j]), max(hi_, hh[j]); day_lo[j], day_hi[j] = lo_, hi_
+    vol = m15["v"].values.astype(float) if m15["v"].sum() > 0 else np.ones(len(m15))
+    tp15 = ((m15["h"] + m15["l"] + m15["c"]) / 3).values
+    T15 = m15.index
+    m30 = m15.resample("30min", origin="epoch").agg({"o": "first", "h": "max", "l": "min", "c": "last"}).dropna()
+    m30 = m30[m30.index + pd.Timedelta(minutes=30) <= now]
+    T30 = m30.index; o3, h3, l3, c3 = (m30[c].values.astype(float) for c in ("o", "h", "l", "c"))
+    f = lambda x: f"{x:,.{d}f}"
+
+    events, history = [], []
+    st = dict(bull_until=-1, bear_until=-1, bull_px=None, bear_px=None)
+    cph, cpl, used = [], [], set()
+    zone = pos = None
+    bias, why = 0, ""
+
+    def ev(kind, t, text, **data):
+        key = f"{sym}:watch:{kind}:{int(data.get('setup', t).timestamp())}:{int(t.timestamp())}"
+        data["engine"] = "watch"
+        events.append(dict(key=key, symbol=sym, type="watch_" + kind, t=t.isoformat(), text=text,
+                           data={k: (v.isoformat() if isinstance(v, pd.Timestamp) else v) for k, v in data.items()}))
+
+    def bias_at(j):
+        k = di[j]
+        if k < W_SMA or np.isnan(dsma[k]):
+            return 0, ""
+        hs, ls = cph[-2:], cpl[-2:]
+        up = len(hs) == 2 and len(ls) == 2 and hh[hs[1]] > hh[hs[0]] and hl[ls[1]] > hl[ls[0]]
+        dn = len(hs) == 2 and len(ls) == 2 and hh[hs[1]] < hh[hs[0]] and hl[ls[1]] < hl[ls[0]]
+        tb, tr = dc[k] > dsma[k] and up, dc[k] < dsma[k] and dn
+        sb, sr = j <= st["bull_until"], j <= st["bear_until"]
+        bull, bear = tb or sb, tr or sr
+        if bull and not bear:
+            return 1, (f"price swept yesterday's low {f(st['bull_px'])} and got rejected back above it" if sb else
+                       "daily close above the 50 SMA with higher highs and higher lows on 4H")
+        if bear and not bull:
+            return -1, (f"price swept yesterday's high {f(st['bear_px'])} and got rejected back below it" if sr else
+                        "daily close below the 50 SMA with lower highs and lower lows on 4H")
+        return 0, ""
+
+    def build_zone(side, j):
+        a = ha[j]
+        if not a > 0:
+            return None
+        pv = cpl if side == 1 else cph
+        if not pv:
+            return None
+        s0 = pv[-1]
+        e = s0 + int(np.argmax(hh[s0:j + 1]) if side == 1 else np.argmin(hl[s0:j + 1]))
+        if e <= s0:
+            return None
+        lo_leg, hi_leg = (hl[s0], hh[e]) if side == 1 else (hl[e], hh[s0])
+        if hi_leg - lo_leg < W_MIN_LEG_ATR * a or (side, s0, e) in used:
+            return None
+        t0, t1 = H0[s0], H1[e]
+        if t0 < T15[0]:
+            return None                                       # leg older than our 15m history
+        msk = (T15 >= t0) & (T15 < t1)
+        if msk.sum() < 8:
+            return None
+        x, w = tp15[msk], vol[msk]
+        nb = max(5, int((x.max() - x.min()) / (a / 20)) + 1)
+        hist, edges = np.histogram(x, bins=nb, range=(x.min(), x.max() + 1e-9), weights=w)
+        b = int(hist.argmax()); P = (edges[b] + edges[b + 1]) / 2
+        k0, k1 = np.searchsorted(T30, t0), np.searchsorted(T30 + pd.Timedelta(minutes=30), t1, side="right")
+        now30 = np.searchsorted(T30 + pd.Timedelta(minutes=30), H1[j], side="right")
+        best = None
+        for k in range(max(k0 + 2, 2), k1):
+            if side == 1 and l3[k] > h3[k - 2]:
+                cands = [("FVG", h3[k - 2], l3[k])]
+                ob = next((q for q in range(k - 1, max(k0, k - 6) - 1, -1) if c3[q] < o3[q]), None)
+            elif side == -1 and h3[k] < l3[k - 2]:
+                cands = [("FVG", h3[k], l3[k - 2])]
+                ob = next((q for q in range(k - 1, max(k0, k - 6) - 1, -1) if c3[q] > o3[q]), None)
+            else:
+                continue
+            if ob is not None:
+                cands.append(("order block", l3[ob], h3[ob]))
+            for kind, zl, zh in cands:
+                dist = 0 if zl <= P <= zh else min(abs(P - zl), abs(P - zh))
+                if dist > W_CONF_ATR * a:
+                    continue
+                if side == 1 and ((c3[k + 1:now30] < zl).any() or (l3[k1:now30] <= zh).any()):
+                    continue
+                if side == -1 and ((c3[k + 1:now30] > zh).any() or (h3[k1:now30] >= zl).any()):
+                    continue
+                if best is None or dist < best[0]:
+                    best = (dist, kind, zl, zh)
+        if best is None:
+            return None
+        zl, zh = min(best[2], P), max(best[3], P)
+        if not (lo_leg < zl and zh < hi_leg):
+            return None
+        return dict(side=side, lo=zl, hi=zh, poc=P, kind=best[1], atr=a, key=(side, s0, e), j=j)
+
+    def target(side, entry, risk, j):
+        need = entry + side * W_MIN_RR * risk
+        c = []
+        for p in (cph if side == 1 else cpl):                 # untaken 4H swing levels
+            lvl = hh[p] if side == 1 else hl[p]
+            later = hh[p + 1:j + 1].max() if side == 1 else hl[p + 1:j + 1].min()
+            if (side == 1 and later < lvl) or (side == -1 and later > lvl):
+                c.append((lvl, "4H swing " + ("high" if side == 1 else "low")))
+        k = di[j]
+        for q in range(max(2, k - 120), k - 1):               # untaken daily swing levels
+            if (side == 1 and dph[q] and dh[q + 1:k + 1].max() < dh[q] and day_hi[j] < dh[q]) or \
+               (side == -1 and dpl[q] and dl[q + 1:k + 1].min() > dl[q] and day_lo[j] > dl[q]):
+                c.append((dh[q] if side == 1 else dl[q], "daily swing " + ("high" if side == 1 else "low")))
+        if k >= 0:
+            if side == 1 and day_hi[j] < dh[k]:
+                c.append((dh[k], "previous day high"))
+            if side == -1 and day_lo[j] > dl[k]:
+                c.append((dl[k], "previous day low"))
+        ok = sorted([x for x in c if (x[0] - need) * side >= 0], key=lambda x: side * x[0])
+        return ok[0] if ok else (need, f"{W_MIN_RR}R, no swing level further {'up' if side == 1 else 'down'}")
+
+    jn = 0
+    for i in range(len(m15) + 1):
+        t = T15[i] if i < len(m15) else now
+        while jn < len(h4) and H1[jn] <= t:
+            j = jn; jn += 1
+            if j - W_PIV >= 0:
+                if ph[j - W_PIV]: cph.append(j - W_PIV)
+                if pl[j - W_PIV]: cpl.append(j - W_PIV)
+            k = di[j]
+            if k >= 0:
+                rng = hh[j] - hl[j]
+                if rng > 0 and day_lo[j] < dl[k] and hc[j] > dl[k] and hc[j] > ho[j] and hc[j] - hl[j] >= 0.6 * rng:
+                    st["bull_until"], st["bull_px"] = j + W_SWEEP_BARS, dl[k]
+                if rng > 0 and day_hi[j] > dh[k] and hc[j] < dh[k] and hc[j] < ho[j] and hh[j] - hc[j] >= 0.6 * rng:
+                    st["bear_until"], st["bear_px"] = j + W_SWEEP_BARS, dh[k]
+            if H1[j] <= T15[0]:
+                continue
+            bias, why = bias_at(j)
+            if zone is not None and zone["side"] != bias:
+                zone = None
+            if bias and pos is None:
+                z = build_zone(bias, j)
+                if z is not None:
+                    z["why"], z["jz"] = why, j
+                    zone = z
+        if i >= len(m15):
+            break
+        b = m15.iloc[i]; tc = t + pd.Timedelta(minutes=15)
+        if pos is not None:
+            s = pos["side"]
+            hit_sl = (b.l <= pos["sl"]) if s == 1 else (b.h >= pos["sl"])
+            hit_tp = (b.h >= pos["tp"]) if s == 1 else (b.l <= pos["tp"])
+            if hit_sl or hit_tp:
+                px = pos["sl"] if hit_sl else pos["tp"]
+                r = round(s * (px - pos["entry"]) / pos["risk"], 2)
+                history[-1].update(status="won" if r > 0 else "lost", r=r, exit=round(px, d), closed=tc)
+                ev("exit", tc, f"[SETUP WATCH - {'BUY' if s == 1 else 'SELL'}] {'Target' if not hit_sl else 'Stop'} hit at {f(px)}: {r:+.2f}R.", setup=pos["setup"],
+                   side="buy" if s == 1 else "sell", entry=pos["entry"], exit=round(px, d), r=r)
+                pos = None
+            continue
+        if zone is None:
+            continue
+        z, s = zone, zone["side"]
+        if (s == 1 and b.c < z["lo"]) or (s == -1 and b.c > z["hi"]):
+            used.add(z["key"]); zone = None
+            continue
+        rng = b.h - b.l
+        if rng <= 0:
+            continue
+        if s == 1 and b.l <= z["hi"] and b.c > b.o and b.c - b.l >= 0.6 * rng and b.c >= z["poc"]:
+            sl = min(b.l, z["lo"]) - W_SL_BUF * z["atr"]
+        elif s == -1 and b.h >= z["lo"] and b.c < b.o and b.h - b.c >= 0.6 * rng and b.c <= z["poc"]:
+            sl = max(b.h, z["hi"]) + W_SL_BUF * z["atr"]
+        else:
+            continue
+        if news_block(cfg, tc, news):
+            continue
+        entry = float(b.c); risk = abs(entry - sl)
+        used.add(z["key"]); zone = None
+        if not (0.2 * z["atr"] <= risk <= 2.5 * z["atr"]):
+            continue
+        tp, tp_why = target(s, entry, risk, jn - 1)
+        side = "buy" if s == 1 else "sell"
+        pos = dict(side=s, entry=round(entry, d), sl=round(sl, d), tp=round(tp, d), risk=risk, setup=tc,
+                   rr=round(abs(tp - entry) / risk, 1), why=z["why"], tpWhy=tp_why,
+                   zone=f"volume PoC {f(z['poc'])} + {z['kind']} {f(z['lo'])}-{f(z['hi'])}")
+        history.append(dict(setup=tc, side=side, engine="watch", entry=pos["entry"], sl=pos["sl"], tp=pos["tp"],
+                            status="open", r=None, filled=tc))
+        ev("signal", tc, f"[SETUP WATCH - {side.upper()}] at {f(entry)}, stop {f(sl)}, target {f(tp)} "
+                         f"({tp_why}, 1:{pos['rr']}). {z['why'][0].upper() + z['why'][1:]}; rejection at the {pos['zone']}.",
+           setup=tc, side=side, entry=pos["entry"], sl=pos["sl"], tp=pos["tp"], rr=pos["rr"], why=z["why"],
+           tpWhy=tp_why, zone=pos["zone"])
+    live = dict(pos=pos, zone=zone, bias=bias, why=why)
+    return events, history, live
+
+
 # ---------------------------------------------------------------- telemetry
 def session_vwap(m15, now):
     day = now.normalize()
@@ -366,30 +614,67 @@ def kla(t):
 
 
 def telegram_card(e, m):
-    d = MARKETS[e["symbol"]]["digits"]
+    """Calm, friend-to-friend alerts. [CORE BUY] = the tested engine, [SETUP WATCH] = the two-way video setups."""
+    cfg = MARKETS[e["symbol"]]
+    d = cfg["digits"]
     x = e["data"]
     f = lambda v: f"{v:,.{d}f}"
-    head = f"<b>GOLD CRAWLER · {e['symbol']}</b> ({MARKETS[e['symbol']]['name']})\n"
+    who = f"{cfg['name']} ({e['symbol']})"
     tele = ""
     if m:
         bits = []
         if m.get("vwap"):
-            bits.append(f"VWAP {f(m['vwap'])} ({'above' if m['price'] >= m['vwap'] else 'below'})")
+            bits.append(f"VWAP {f(m['vwap'])} ({'price above' if m['price'] >= m['vwap'] else 'price below'})")
         if m.get("volRatio"):
-            bits.append(f"Vol {m['volRatio']:.1f}x")
-        bits.append("News: " + (m.get("newsText") or "off (crypto)"))
-        tele = "\n<i>" + " · ".join(bits) + "</i>"
-    if e["type"] == "signal":
+            bits.append(f"4H volume {m['volRatio']:.1f}x normal")
+        if m.get("news"):
+            bits.append("news " + (m.get("newsText") or "on"))
+        tele = ("\n<i>" + " · ".join(bits) + "</i>") if bits else ""
+    when = kla(e["t"]) + " Kampala"
+    t = e["type"]
+    if t == "watch_signal":
+        sell = x["side"] == "sell"
+        risk = abs(x["entry"] - x["sl"])
+        return (f"<b>[SETUP WATCH · {'SELL' if sell else 'BUY'}]</b> {'🔴' if sell else '🟢'} {who}\n\n"
+                f"Hey, {cfg['name'].lower() if e['symbol'] == 'XAUUSD' else e['symbol']} just printed one of your setups. "
+                f"{x['why'][0].upper() + x['why'][1:]}, and the 15m candle rejected at the {x['zone']}.\n\n"
+                f"<code>{'SELL' if sell else 'BUY'} {e['symbol']}\n"
+                f"Entry  {f(x['entry'])}\n"
+                f"Stop   {f(x['sl'])}\n"
+                f"Target {f(x['tp'])}</code>\n"
+                f"Risk {f(risk)} · reward 1:{x['rr']} · target = {x['tpWhy']}\n\n"
+                f"Your call as always. If price has already run far from the entry, it's fine to let this one go.{tele}\n"
+                f"<i>{when}</i>")
+    if t == "watch_exit":
+        sell = x["side"] == "sell"
+        r = x.get("r", 0)
+        msg = (f"The {x['side']} reached its target at {f(x['exit'])}: <b>{r:+.2f}R</b>. Nice one if you were in."
+               if r > 0 else f"The {x['side']} got stopped at {f(x['exit'])} ({r:+.2f}R). Part of the game; the next one will come.")
+        return f"<b>[SETUP WATCH · {'SELL' if sell else 'BUY'}]</b> {who}\n{msg}\n<i>{when}</i>"
+    if t == "signal":
         risk = x["entry"] - x["sl"]
-        return (head + "🟡 <b>NEW BUY LIMIT SETUP</b>\n"
-                f"Entry (buy limit): <b>{f(x['entry'])}</b>\n"
-                f"Stop-loss: <b>{f(x['sl'])}</b>  (risk {f(risk)})\n"
-                f"Take-profit: {f(x['tp'])}  <i>(2R reference; the tested exit is a trailing stop)</i>\n"
-                f"Valid until: {kla(x['expires'])} Kampala\n"
-                f"Why: 4H close {f(x['close4'])} broke the 100-candle high; daily trend UP.{tele}\n"
-                "Check it on your TradingView chart first. Not financial advice.")
-    icon = {"fill": "🔵", "exit": "🟢" if x.get("r", 0) > 0 else "🔴", "trail": "⬆️", "expired": "⚪"}.get(e["type"], "•")
-    return head + f"{icon} {e['text']}\n{kla(e['t'])} Kampala{tele if e['type'] == 'fill' else ''}"
+        return (f"<b>[CORE BUY]</b> 🟡 {who}\n\n"
+                f"Hey, a core buy just lined up. The 4H candle closed at {f(x['close4'])}, above the 100-candle high, "
+                f"and the daily trend is up. I've put a buy limit back at the broken level:\n\n"
+                f"<code>BUY LIMIT {e['symbol']}\n"
+                f"Entry  {f(x['entry'])}\n"
+                f"Stop   {f(x['sl'])}\n"
+                f"Target {f(x['tp'])}</code>\n"
+                f"Risk {f(risk)} · the target is a 2R guide; the plan is to trail the stop.\n"
+                f"Valid until {kla(x['expires'])} Kampala. No rush, it only fills if price comes back.{tele}")
+    if t == "fill":
+        return (f"<b>[CORE BUY]</b> 🔵 {who}\nYour buy limit filled at {f(x['entry'])}. Stop {f(x['sl'])}; "
+                f"from here it trails behind the 4H closes.{tele}\n<i>{when}</i>")
+    if t == "trail":
+        return f"<b>[CORE BUY]</b> ⬆️ {who}\nMoved the stop up to {f(x['sl'])}. Protecting more of the move.\n<i>{when}</i>"
+    if t == "exit":
+        r = x.get("r", 0)
+        msg = (f"Closed at {f(x['exit'])} for <b>{r:+.2f}R</b>. Good trade." if r > 0
+               else f"Stopped at {f(x['exit'])} ({r:+.2f}R). That's the cost of the good ones.")
+        return f"<b>[CORE BUY]</b> {'🟢' if r > 0 else '🔴'} {who}\n{msg}\n<i>{when}</i>"
+    if t == "expired":
+        return f"<b>[CORE BUY]</b> ⚪ {who}\nThe buy limit didn't fill within 24 hours, so I've cancelled it. Nothing to do.\n<i>{when}</i>"
+    return f"<b>GOLD CRAWLER</b> {who}\n{e['text']}\n<i>{when}</i>"
 
 
 def send_telegram(text):
@@ -570,11 +855,23 @@ def run_once(force_snapshot=False):
         d = cfg["digits"]
         try:
             d1, h4, m15, (bid, ask, qt), source = load_market(sym, cfg)
-            events, history, live = simulate(sym, cfg, d1, h4, m15, now, news)
+            if cfg.get("core", True):
+                events, history, live = simulate(sym, cfg, d1, h4, m15, now, news)
+            else:                                     # extra markets: SETUP WATCH only
+                h4x = closed(h4, 240, now).copy(); h4x["atr"] = wilder_atr(h4x)
+                events, history = [], []
+                live = dict(pending=None, pos=None, trend=None, next_level=None, atr=float(h4x["atr"].iloc[-1]),
+                            h4=h4x, m15=closed(m15, 15, now))
         except Exception as e:
             log(sym, "FAILED:", type(e).__name__, e)
             markets[sym] = dict(available=False, error=f"{type(e).__name__}: {e}"[:200], digits=d)
             continue
+        try:
+            wev, whist, wl = setup_watch(sym, cfg, d1, h4, m15, now, news)
+        except Exception as e:                        # engine 2 must never stop engine 1
+            log(sym, "setup watch failed:", type(e).__name__, e)
+            wev, whist, wl = [], [], dict(pos=None, zone=None, bias=0, why="")
+        events = events + wev
         price = round((bid + ask) / 2, d)
         spread = round(ask - bid, d)
         stop_dist = LEVEL_STOP_ATR * live["atr"]
@@ -594,18 +891,28 @@ def run_once(force_snapshot=False):
             state_txt = f"IN A BUY from {pos['entry']:.{d}f}, stop {pos['sl']:.{d}f} (trailing)"
         elif p:
             state_txt = f"BUY LIMIT {p['level']:.{d}f} waiting until {kla(p['end'])} Kampala"
+        elif not cfg.get("core", True):
+            state_txt = "Setup watch only"
         elif live["trend"] is False:
-            state_txt = "Daily trend DOWN: no buys"
+            state_txt = "Core: daily trend down, no core buys"
         else:
-            state_txt = f"Waiting for a 4H close above {live['next_level']:.{d}f}"
+            state_txt = f"Core: waiting for a 4H close above {live['next_level']:.{d}f}"
+        wp, wz = wl["pos"], wl["zone"]
+        if wp:
+            watch_txt = f"WATCH {'SELL' if wp['side'] < 0 else 'BUY'} open from {wp['entry']:.{d}f}"
+        elif wz:
+            watch_txt = f"Watch: {'sell' if wz['side'] < 0 else 'buy'} zone {wz['lo']:.{d}f}-{wz['hi']:.{d}f}"
+        else:
+            watch_txt = "Watch: " + ("bias up" if wl["bias"] > 0 else "bias down" if wl["bias"] < 0 else "no bias")
+        state_txt = f"{state_txt} · {watch_txt}"
         done = [h for h in history if h["r"] is not None]
         won, lost = sum(h["r"] for h in done if h["r"] > 0), -sum(h["r"] for h in done if h["r"] < 0)
         h4c = live["h4"].iloc[-130:]
         m15c = live["m15"].iloc[-96 * 3:]
         markers = []
-        for h in history:
+        for h in history + whist:
             if h.get("filled") is not None:
-                markers.append(dict(t=int(h["filled"].timestamp()), kind="in", side="buy"))
+                markers.append(dict(t=int(h["filled"].timestamp()), kind="in", side=h.get("side", "buy")))
             if h.get("closed") is not None:
                 markers.append(dict(t=int(h["closed"].timestamp()), kind="out", r=h["r"],
                                     reason="Trail" if h["r"] > 0 else "Stop"))
@@ -620,22 +927,28 @@ def run_once(force_snapshot=False):
             position=dict(entry=pos["entry"], sl=pos["sl"], tp=pos["tp"]) if pos else None,
             pf=("no closed trades yet" if not done else round(won / lost, 2) if lost else "no losses yet"),
             trades=len(done), sumR=round(sum(h["r"] for h in done), 2),
-            history=[dict(setup=h["setup"].isoformat(), side="buy", entry=h["entry"], sl=h["sl"], tp=h["tp"], status=h["status"],
-                          r=h["r"], filled=iso(h.get("filled")), closed=iso(h.get("closed")), exit=h.get("exit"))
-                     for h in history][-12:][::-1],
+            history=sorted([dict(setup=h["setup"].isoformat(), side=h.get("side", "buy"), engine=h.get("engine", "core"),
+                                 entry=h["entry"], sl=h["sl"], tp=h["tp"], status=h["status"], r=h["r"],
+                                 filled=iso(h.get("filled")), closed=iso(h.get("closed")), exit=h.get("exit"))
+                            for h in history[-12:] + whist[-12:]], key=lambda h: h["setup"], reverse=True),
+            watch=dict(side="sell" if wp["side"] < 0 else "buy", entry=wp["entry"], sl=wp["sl"], tp=wp["tp"], rr=wp["rr"],
+                       since=wp["setup"].isoformat(), why=wp["why"], tpWhy=wp["tpWhy"], zone=wp["zone"]) if wp else None,
+            watchZone=dict(side="sell" if wz["side"] < 0 else "buy", lo=round(wz["lo"], d), hi=round(wz["hi"], d),
+                           poc=round(wz["poc"], d), kind=wz["kind"]) if wz else None,
+            watchBias="up" if wl["bias"] > 0 else "down" if wl["bias"] < 0 else None, core=cfg.get("core", True),
             candles=[[int(t.timestamp()), round(r.o, d), round(r.h, d), round(r.l, d), round(r.c, d)] for t, r in h4c.iterrows()],
             candles15=[[int(t.timestamp()), round(r.o, d), round(r.h, d), round(r.l, d), round(r.c, d)] for t, r in m15c.iterrows()],
             deals=markers)
         for e in events:
             e["fresh"] = pd.Timestamp(e["t"]) >= now - pd.Timedelta(hours=ALERT_HOURS)
-            e["notify"] = e["fresh"] and e["type"] in ("signal", "fill", "trail", "exit", "expired")
+            e["notify"] = e["fresh"] and e["type"] in ("signal", "fill", "trail", "exit", "expired", "watch_signal", "watch_exit")
         all_events += events
-        log(f"{sym}: {price:.{d}f}  {state_txt}  ({len(history)} setups in {len(live['m15']) // 96} days, {source})")
+        log(f"{sym}: {price:.{d}f}  {state_txt}  ({len(history)} core + {len(whist)} watch setups in {len(live['m15']) // 96} days, {source})")
 
     fresh = [e for e in all_events if e["fresh"] and e["key"] not in sent]
     last_snap = state.get("last_snapshot", 0)
     snap_due = force_snapshot or (time.time() - last_snap >= 55 * 60 if last_snap else now.minute < 15) or bool(fresh)
-    snapshot = dict(mode="Signals only (cloud scanner)", session=session_name(now), generatedAt=now.isoformat(),
+    snapshot = dict(mode="Signals only: [CORE BUY] + [SETUP WATCH]", session=session_name(now), generatedAt=now.isoformat(),
                     entry="30m confirmation" if CONFIRM_30M else "15m buy limit at the broken level",
                     markets=markets)
     payload = dict(source="cloud", events=[{k: v for k, v in e.items() if k != "fresh"} for e in all_events][-200:])

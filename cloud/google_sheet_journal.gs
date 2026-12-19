@@ -14,8 +14,8 @@ function doPost(e) {
   var trades = (data.trades || []).sort(function (a, b) { return String(b.setup).localeCompare(String(a.setup)); });
   var reports = (data.reports || []).sort(function (a, b) { return String(b.week).localeCompare(String(a.week)); });
 
-  write_(ss, 'Signals', ['Market', 'Side', 'Setup (UTC)', 'Entry', 'Stop', 'Target 2R', 'Status', 'Filled (UTC)', 'Closed (UTC)', 'Exit', 'Result R'],
-    trades.map(function (t) { return [t.symbol, t.side, t.setup, t.entry, t.sl, t.tp, t.status, t.filled || '', t.closed || '', t.exit === null ? '' : t.exit, t.r === null ? '' : t.r]; }));
+  write_(ss, 'Signals', ['Market', 'Engine', 'Side', 'Setup (UTC)', 'Entry', 'Stop', 'Target', 'Status', 'Filled (UTC)', 'Closed (UTC)', 'Exit', 'Result R'],
+    trades.map(function (t) { return [t.symbol, t.engine === 'watch' ? 'SETUP WATCH' : 'CORE BUY', t.side, t.setup, t.entry, t.sl, t.tp, t.status, t.filled || '', t.closed || '', t.exit === null ? '' : t.exit, t.r === null ? '' : t.r]; }));
   write_(ss, 'Weekly reports', ['Week starting', 'Made ($)', 'Trades taken', 'Notes'],
     reports.map(function (r) { return [r.week, r.made, r.taken === null ? '' : r.taken, r.notes || '']; }));
 

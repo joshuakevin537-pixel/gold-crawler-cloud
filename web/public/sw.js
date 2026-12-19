@@ -1,6 +1,6 @@
 // GOLD CRAWLER service worker: makes the site installable and opens offline.
 // Live data (/api/...) is never cached, so prices and signals are always fresh.
-const CACHE = "gold-crawler-v3";
+const CACHE = "gold-crawler-v4";
 const SHELL = ["/", "/manifest.json", "/icon-192.png", "/icon-512.png", "/logo-160.png", "/lib/lightweight-charts-4.2.3.js"];
 
 self.addEventListener("install", (e) => {
