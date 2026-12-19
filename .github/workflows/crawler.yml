@@ -5,7 +5,7 @@ name: GOLD CRAWLER scan
 
 on:
   schedule:
-    - cron: "*/15 * * * *"     # GitHub may start runs a few minutes late; that is normal
+    - cron: "7,22,37,52 * * * *"   # every 15 min, off the busy :00 minute; GitHub may still start a few minutes late
   workflow_dispatch:            # "Run workflow" button for a manual test
     inputs:
       test_telegram:
