@@ -12,6 +12,10 @@ on:
         description: "Also send a Telegram test message"
         type: boolean
         default: true
+      smoke_test:
+        description: "Run the end-to-end smoke test (data, website, Telegram)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write               # only for the keep-alive commit below
@@ -48,6 +52,15 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python cloud/cloud_tv_crawler.py --test-telegram
+
+      - name: End-to-end smoke test (manual runs only)
+        if: github.event_name == 'workflow_dispatch' && inputs.smoke_test
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          VERCEL_WEBHOOK_URL: ${{ secrets.VERCEL_WEBHOOK_URL }}
+          WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+        run: python cloud/smoke_test.py
 
       - name: Scan XAUUSD, USDJPY, BTCUSD, ETHUSD
         env:

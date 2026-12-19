@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d0f12">
 <meta name="robots" content="noindex">
-<script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+<script src="/lib/lightweight-charts-4.2.3.js"></script>
 <title>GOLD CRAWLER · 4 markets</title>
 <style>
   :root { --bg:#0d0f12; --card:#16191e; --line:#262a31; --text:#e9e6df; --dim:#9a9890; --gold:#d4af37; --up:#4cc38a; --down:#e5675a; --warn:#e8b54a; }
@@ -139,6 +139,21 @@ const LC = window.LightweightCharts, CH = {}, M = {}, VIEW = {};
 const esc = t => String(t).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
 const num = (x, d) => x === undefined || x === null || x === '' ? '—' : Number(x).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
 const when = t => new Date(t).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const get = (url, ms = 12000) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ms);
+  return fetch(url, { cache: 'no-store', signal: c.signal }).then(r => { clearTimeout(t); if (!r.ok) throw new Error(r.status); return r.json(); }); };
+const HB = { scanAt: null, savedAt: null };   // heartbeat: last scanner run (GitHub) and last data saved here
+const REPO_RUNS = 'https://api.github.com/repos/joshuakevin537-pixel/gold-crawler-cloud/actions/workflows/crawler.yml/runs?per_page=1&status=success';
+function showHeartbeat() {
+  const last = [HB.scanAt, HB.savedAt].filter(Boolean).map(t => new Date(t)).sort((a, b) => b - a)[0];
+  if (!last) return;
+  const mins = (Date.now() - last) / 60000, ok = mins < 40;
+  $('seen').innerHTML = `<span class="dot" style="background:${ok ? 'var(--up)' : 'var(--down)'}"></span>${ok ? 'Connected' : 'Scanner quiet for ' + ago(last).replace(' ago', '')} · scans every 15 min · live prices every 20 s`;
+  $('scan').textContent = ago(last);
+}
+async function heartbeat() {
+  try { const j = await get(REPO_RUNS, 8000); const r = (j.workflow_runs || [])[0]; if (r) HB.scanAt = r.updated_at; } catch { }
+  showHeartbeat();
+}
 const STATUS = { waiting: ['Waiting', 'meh'], open: ['Open', 'good'], won: ['Won', 'good'], lost: ['Lost', 'bad'], expired: ['Not filled', 'dim'], replaced: ['Replaced', 'dim'] };
 
 $('markets').innerHTML = SYMS.map(s => `<div class="card" id="c-${s}">
@@ -224,28 +239,30 @@ function quote(sym, bid, ask, limit, d) {
   try { c.series.update(c.live); } catch { }
 }
 async function quotes() {
-  try { const q = await (await fetch('/api/quotes', { cache: 'no-store' })).json();
+  try { const q = await get('/api/quotes', 8000);
     SYMS.forEach(s => { const m = M[s]; if (q[s] && m && m.available) quote(s, q[s].bid, q[s].ask, m.spreadLimit, m.digits); });
   } catch { }
 }
 
 async function load() {
   try {
-    const j = await (await fetch('/api/status', { cache: 'no-store' })).json();
+    const j = await get('/api/status');
     const s = j.snapshot;
     if (!s) $('seen').innerHTML = '<span class="dot"></span>The cloud scanner has not reported yet.';
     else {
-      const mins = (Date.now() - new Date(j.receivedAt)) / 60000, alive = mins < 100;
-      $('seen').innerHTML = `<span class="dot" style="background:${alive ? 'var(--up)' : 'var(--down)'}"></span>${alive ? 'Online' : 'Offline: no scan for ' + ago(j.receivedAt).replace(' ago', '')} · candles from free public feeds`;
-      $('mode').textContent = s.mode || '—'; $('sess').textContent = s.session || '—';
-      $('entry').textContent = s.entry || '—'; $('scan').textContent = ago(j.receivedAt);
+      HB.savedAt = j.receivedAt; showHeartbeat();
+      $('mode').textContent = s.mode || '—'; $('sess').textContent = sessionNow();
+      $('entry').textContent = s.entry || '—';
     }
     $('events').innerHTML = (j.events || []).length ? j.events.slice(0, 40).map(e => `<div class="ev"><time>${when(e.t)}${e.symbol ? ' · ' + esc(e.symbol) : ''}</time>${esc(e.text)}</div>`).join('') : 'Nothing yet.';
     SYMS.forEach(sym => { M[sym] = s?.markets?.[sym]; try { drawCard(sym, M[sym]); } catch (e) { console.error(e); } });
     quotes();
-  } catch (e) { $('seen').innerHTML = '<span class="dot"></span>Could not reach the server'; }
+  } catch (e) { $('seen').innerHTML = '<span class="dot" style="background:var(--down)"></span>Could not reach the server. Retrying…'; setTimeout(load, 15000); }
 }
-load(); setInterval(load, 300000); setInterval(quotes, 20000);
+function sessionNow() { const d = new Date(), h = d.getUTCHours(), w = d.getUTCDay();
+  return w === 0 || w === 6 ? 'Weekend' : h < 7 ? 'Asia' : h < 12 ? 'London' : h < 16 ? 'London + New York' : h < 21 ? 'New York' : 'Late'; }
+load(); heartbeat(); setInterval(load, 300000); setInterval(quotes, 20000); setInterval(heartbeat, 120000);
+setInterval(() => { showHeartbeat(); $('sess').textContent = sessionNow(); }, 30000);
 
 let RES = [], GROUP = 'all';
 const cls = pf => pf === null || isNaN(pf) ? 'dim' : pf >= 1.3 ? 'good' : pf >= 1 ? 'meh' : 'bad';
