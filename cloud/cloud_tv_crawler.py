@@ -441,6 +441,113 @@ def save_state(st):
         log("could not save state:", e)
 
 
+# ---------------------------------------------------------------- core-purpose health watchdog
+HEALTH_REPEAT_HOURS = 3      # while something stays broken, remind at most every 3 hours
+
+
+def health_check(markets, posted, reply, snap_sent, now):
+    """Checks the things the system exists for. Returns a list of problems (empty = healthy)."""
+    problems = []
+    url = os.getenv("VERCEL_WEBHOOK_URL", "").strip()
+    base = url.split("/api/")[0] if url else ""
+
+    # 1. the scanner's own data: every market fetched, sane prices, fresh candles
+    for sym, m in markets.items():
+        if not m.get("available"):
+            problems.append(f"{sym}: price data failed ({m.get('error', 'unknown')[:120]})")
+            continue
+        if not m.get("price") or m["price"] <= 0:
+            problems.append(f"{sym}: no valid price")
+        last15 = (m.get("candles15") or [[0]])[-1][0]
+        age_h = (now.timestamp() - last15) / 3600 - 0.25
+        quote_fresh = m.get("quoteAge", 10 ** 9) < 1800
+        # gold and USDJPY close at weekends and holidays: stale candles are only a problem while the live quote moves
+        if age_h > 2 and (not MARKETS[sym]["fx"] or quote_fresh):
+            problems.append(f"{sym}: newest 15m candle is {age_h:.1f} h old while the market is open")
+
+    if not base:
+        problems.append("VERCEL_WEBHOOK_URL is not set: cannot check the website")
+        return problems
+    if posted and reply is None:
+        problems.append("the website did not accept this scan's update (/api/tv-webhook)")
+
+    # 2. the page itself (what you open on your phone)
+    try:
+        r = S.get(base + "/", timeout=20)
+        if r.status_code != 200:
+            problems.append(f"website page answered HTTP {r.status_code}")
+        else:
+            page = r.text
+            if 'id="markets"' not in page:
+                problems.append("website page is missing the market cards")
+            libs = [s for s in __import__("re").findall(r'<script src="([^"]+)"', page)]
+            for src in libs:
+                lr = S.get(src if src.startswith("http") else base + src, timeout=20)
+                if lr.status_code != 200 or len(lr.content) < 10000:
+                    problems.append(f"chart library {src} answered HTTP {lr.status_code}: page would hang on 'Connecting…'")
+    except Exception as e:
+        problems.append(f"website page unreachable ({type(e).__name__})")
+
+    # 3. the data API behind the page: 4 markets with prices, recent "last scan"
+    try:
+        st, t0 = None, time.time()
+        while True:
+            # right after an hourly save: bypass the CDN with a new address each try; otherwise use the cached page data
+            params = {"hc": f"{time.time():.3f}"} if snap_sent else None
+            st = S.get(base + "/api/status", params=params, timeout=20).json()
+            got = st.get("receivedAt")
+            age_min = (now - pd.Timestamp(got)).total_seconds() / 60 if got else 10 ** 6
+            if not snap_sent or age_min < 3 or time.time() - t0 > 45:
+                break
+            time.sleep(5)
+        if snap_sent and age_min >= 3:
+            problems.append(f"'Last scan' did not update: the website still shows data from {got}")
+        elif age_min > 75:
+            problems.append(f"website data is {age_min:.0f} min old (should refresh at least hourly)")
+        wm = (st.get("snapshot") or {}).get("markets") or {}
+        for sym in MARKETS:
+            m = wm.get(sym) or {}
+            if not m.get("available") or not m.get("price"):
+                problems.append(f"{sym} card has no live data on the website")
+            elif len(m.get("candles") or []) < 50:
+                problems.append(f"{sym} chart has only {len(m.get('candles') or [])} candles on the website")
+    except Exception as e:
+        problems.append(f"website data API /api/status failed ({type(e).__name__})")
+    try:
+        q = S.get(base + "/api/quotes", timeout=20).json()
+        bad = [s for s in MARKETS if not (q.get(s) or {}).get("bid")]
+        if bad:
+            problems.append(f"live price feed on the website is missing {', '.join(bad)}")
+    except Exception as e:
+        problems.append(f"website live prices /api/quotes failed ({type(e).__name__})")
+    return problems
+
+
+def report_health(problems, state, now):
+    h = state.get("health", {})
+    if not problems:
+        log("HEALTH CHECK: OK")
+        if h.get("broken"):
+            send_telegram("✅ <b>GOLD CRAWLER recovered</b>\nAll health checks pass again.\n"
+                          f"{now.tz_convert(KLA):%a %d %b %H:%M} Kampala")
+        state["health"] = {"broken": False}
+        return
+    sig = "|".join(sorted(p.split(":")[0] for p in problems))
+    due = sig != h.get("sig") or time.time() - h.get("at", 0) > HEALTH_REPEAT_HOURS * 3600
+    log("HEALTH CHECK: FAILED -> " + " ; ".join(problems))
+    if due:
+        text = ("🚨 <b>GOLD CRAWLER HEALTH ALERT</b>\n" + "\n".join("• " + html_escape(p) for p in problems[:12]) +
+                f"\n{now.tz_convert(KLA):%a %d %b %H:%M} Kampala · next reminder in {HEALTH_REPEAT_HOURS} h if still broken")
+        if send_telegram(text):
+            state["health"] = {"broken": True, "sig": sig, "at": time.time()}
+            return
+    state["health"] = {**h, "broken": True}
+
+
+def html_escape(t):
+    return str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 # ---------------------------------------------------------------- one scan
 def run_once(force_snapshot=False):
     now = pd.Timestamp.now(tz="UTC")
@@ -554,6 +661,11 @@ def run_once(force_snapshot=False):
     for e in fresh:                                           # never alert an event twice, even if Telegram is off
         sent.add(e["key"])
     state["sent"] = sorted(sent)[-500:]
+    if os.getenv("HEALTH_CHECK", "1") == "1":
+        try:
+            report_health(health_check(markets, snap_due or bool(fresh), reply, snap_due and reply is not None, now), state, now)
+        except Exception as e:                       # the watchdog must never stop the scanner
+            log("health check crashed:", type(e).__name__, e)
     save_state(state)
     log(f"done: {len(all_events)} events, {len(fresh)} new, {len(to_send)} alerts, website "
         f"{'ok' if reply is not None else 'not reached' if (snap_due or fresh) else 'not needed this run'}")

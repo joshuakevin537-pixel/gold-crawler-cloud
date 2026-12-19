@@ -6,12 +6,16 @@ name: GOLD CRAWLER scan
 on:
   schedule:
     - cron: "7,22,37,52 * * * *"   # every 15 min, off the busy :00 minute; GitHub may still start a few minutes late
-  workflow_dispatch:            # "Run workflow" button for a manual test
+  workflow_dispatch:            # "Run workflow" button, and the cron-job.org backup timer (POST .../dispatches {"ref":"main"})
     inputs:
       test_telegram:
         description: "Also send a Telegram test message"
         type: boolean
-        default: true
+        default: false
+      snapshot:
+        description: "Save the full dashboard now (normally hourly)"
+        type: boolean
+        default: false
       smoke_test:
         description: "Run the end-to-end smoke test (data, website, Telegram)"
         type: boolean
@@ -69,7 +73,7 @@ jobs:
           VERCEL_WEBHOOK_URL: ${{ secrets.VERCEL_WEBHOOK_URL }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
           CONFIRM_30M: ${{ vars.CONFIRM_30M }}
-        run: python cloud/cloud_tv_crawler.py ${{ github.event_name == 'workflow_dispatch' && '--snapshot' || '' }}
+        run: python cloud/cloud_tv_crawler.py ${{ inputs.snapshot && '--snapshot' || '' }}
 
       - name: Save the scanner's memory
         if: always()
@@ -81,7 +85,7 @@ jobs:
       # GitHub switches off scheduled workflows in repos with no activity for 60 days.
       # Once every ~50 days this writes the date to keepalive.txt so the scanner never stops.
       - name: Keep the schedule alive
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           last=$(git log -1 --format=%ct)
           if [ $(( $(date +%s) - last )) -gt $(( 50 * 86400 )) ]; then
