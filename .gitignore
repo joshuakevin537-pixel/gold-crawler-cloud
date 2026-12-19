@@ -1,0 +1,14 @@
+# Only the cloud scanner, the website and the Pine script are published. Everything else stays on the Mac.
+/*
+!/.gitignore
+!/.github/
+!/cloud/
+!/web/
+!/gold_crawler_tv.pine
+!/README.md
+web/.secrets
+web/node_modules/
+.vercel
+.env
+.crawler_state.json
+__pycache__/

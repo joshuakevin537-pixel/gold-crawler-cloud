@@ -1,0 +1,185 @@
+//@version=6
+// GOLD CRAWLER · buys only · 1D plans, 4H signals, 15m executes
+// Use it on a 15-minute chart of XAUUSD, USDJPY, BTCUSD or ETHUSD.
+//  1D : buy only when the last daily close is above its 50-day EMA
+//  4H : a closed 4-hour candle closes above the highest high of the 100 candles before it
+//  15m: a BUY LIMIT waits at that broken level for 24 hours
+//       stop = level - 1.0 x ATR(14, 4H), then it trails 1.5 x ATR behind the best 4-hour close
+//  The green "target" box is a 2R reference only: the tested exit is the trailing stop.
+//  News filter: Pine cannot read a news calendar. The cloud scanner and Telegram handle news for XAUUSD and USDJPY.
+// Not financial advice. Test on demo first.
+indicator("GOLD CRAWLER · 1D>4H>15m buy limit", shorttitle = "GOLD CRAWLER", overlay = true,
+     max_boxes_count = 300, max_lines_count = 300, max_labels_count = 300)
+
+// ---------------------------------------------------------------- inputs
+grpS = "Strategy (tested values)"
+lookback   = input.int(100, "4H breakout length (candles)", minval = 10, group = grpS)
+atrLen     = input.int(14, "ATR length (4H)", minval = 1, group = grpS)
+stopAtr    = input.float(1.0, "Stop below the level (x 4H ATR)", minval = 0.1, step = 0.1, group = grpS)
+trailAtr   = input.float(1.5, "Trailing stop (x 4H ATR behind the best 4H close)", minval = 0.1, step = 0.1, group = grpS)
+useTrend   = input.bool(true, "1D filter: buy only above the daily EMA", group = grpS)
+emaLen     = input.int(50, "Daily EMA length", minval = 2, group = grpS)
+entryHours = input.int(24, "Buy limit lifetime (hours)", minval = 1, group = grpS)
+confirm30  = input.bool(false, "Use 30m confirmation (touch the level, then a 30m close back above it)", group = grpS)
+tpR        = input.float(2.0, "Reference target (R), drawn only", minval = 0.5, step = 0.5, group = grpS)
+
+grpD = "Display"
+showPanel  = input.bool(true, "Show the status panel", group = grpD)
+showNext   = input.bool(true, "Show the next breakout level", group = grpD)
+showSkips  = input.bool(true, "Mark breakouts skipped by the daily trend", group = grpD)
+
+grpA = "Alerts (optional TradingView webhook to your website)"
+hookSecret = input.string("", "Webhook secret (same as WEBHOOK_SECRET on Vercel)", group = grpA,
+     tooltip = "Only needed if you send TradingView alerts to /api/tv-webhook (TradingView paid plans). Leave empty otherwise.")
+
+// ---------------------------------------------------------------- higher timeframes (last CLOSED candle: no repainting)
+[dClose, dEma] = request.security(syminfo.tickerid, "D", [close[1], ta.ema(close, emaLen)[1]], lookahead = barmerge.lookahead_on)
+[hClose, hPrevHigh, hNextHigh, hAtr, hTime] = request.security(syminfo.tickerid, "240",
+     [close[1], ta.highest(high, lookback)[2], ta.highest(high, lookback)[1], ta.atr(atrLen)[1], time[1]], lookahead = barmerge.lookahead_on)
+[m30Close, m30Time] = request.security(syminfo.tickerid, "30", [close[1], time[1]], lookahead = barmerge.lookahead_on)
+
+trendUp = not na(dEma) and dClose > dEma
+newH4   = not na(hTime) and hTime != nz(hTime[1])
+new30   = not na(m30Time) and m30Time != nz(m30Time[1])
+fmt(float x) => na(x) ? "—" : str.tostring(x, format.mintick)
+fmtR(float x) => (x > 0 ? "+" : "") + str.tostring(x, "0.00")
+
+// ---------------------------------------------------------------- state
+var float level   = na     // buy limit (the broken 100-candle high)
+var float sl      = na
+var float tp      = na
+var int   expiry  = na
+var bool  touched = false
+var bool  inTrade = false
+var float entry   = na
+var float stop    = na
+var float initSL  = na
+var float best    = na
+var int   entryBar = na
+var box   riskBox = na
+var box   rewBox  = na
+var line  lvlLine = na
+var int   wins    = 0
+var int   losses  = 0
+var float sumR    = 0.0
+
+jsonMsg(string kind, float e, float s, float t) =>
+    '{"secret":"' + hookSecret + '","symbol":"' + syminfo.ticker + '","type":"' + kind + '","entry":' + fmt(e) +
+     ',"sl":' + fmt(s) + ',"tp":' + fmt(t) + ',"time":' + str.tostring(time) + '}'
+
+// ---------------------------------------------------------------- 4H: trail or new signal
+if newH4
+    if inTrade
+        best := math.max(best, hClose)
+        newStop = best - trailAtr * hAtr
+        if newStop > stop
+            stop := newStop
+            alert("GOLD CRAWLER " + syminfo.ticker + ": move the stop up to " + fmt(stop), alert.freq_once_per_bar)
+    else if not na(hPrevHigh) and hClose > hPrevHigh
+        if not useTrend or trendUp
+            level   := hPrevHigh
+            sl      := level - stopAtr * hAtr
+            tp      := level + tpR * (level - sl)
+            expiry  := time + entryHours * 3600000
+            touched := false
+            riskBox := box.new(time, level, expiry, sl, xloc = xloc.bar_time, border_color = color.new(color.red, 40),
+                 bgcolor = color.new(color.red, 85), text = "Stop " + fmt(sl), text_color = color.new(color.red, 0),
+                 text_size = size.small, text_halign = text.align_right, text_valign = text.align_bottom)
+            rewBox  := box.new(time, tp, expiry, level, xloc = xloc.bar_time, border_color = color.new(color.green, 40),
+                 bgcolor = color.new(color.green, 88), text = "Target " + fmt(tp) + " (2R ref)", text_color = color.new(color.green, 0),
+                 text_size = size.small, text_halign = text.align_right, text_valign = text.align_top)
+            lvlLine := line.new(time, level, expiry, level, xloc = xloc.bar_time, color = color.orange, style = line.style_dashed, width = 2)
+            label.new(time, level, (confirm30 ? "BUY SETUP (30m confirm)\n" : "BUY LIMIT ") + fmt(level), xloc = xloc.bar_time,
+                 style = label.style_label_down, color = color.orange, textcolor = color.black, size = size.small)
+            alert("GOLD CRAWLER " + syminfo.ticker + ": BUY LIMIT " + fmt(level) + "  stop " + fmt(sl) + "  target (2R ref) " + fmt(tp) +
+                 "  valid " + str.tostring(entryHours) + " h | " + jsonMsg("signal", level, sl, tp), alert.freq_once_per_bar)
+        else if showSkips
+            label.new(time, hPrevHigh, "no buy: 1D trend down", xloc = xloc.bar_time, style = label.style_label_down,
+                 color = color.new(color.gray, 30), textcolor = color.white, size = size.tiny)
+
+// ---------------------------------------------------------------- 15m: fill, expiry
+fillNow = false
+fillPx  = 0.0
+if not inTrade and not na(level)
+    if time >= expiry
+        label.new(time, level, "not filled", xloc = xloc.bar_time, style = label.style_label_up,
+             color = color.new(color.gray, 30), textcolor = color.white, size = size.tiny)
+        level := na
+    else if not confirm30 and low <= level
+        fillNow := true
+        fillPx  := math.min(open, level)
+    else if confirm30
+        if low <= level
+            touched := true
+        if touched and new30 and m30Close > level
+            fillNow := true
+            fillPx  := m30Close
+
+if fillNow
+    inTrade  := true
+    entry    := fillPx
+    stop     := sl
+    initSL   := sl
+    best     := fillPx
+    entryBar := bar_index
+    box.set_top(riskBox, entry)
+    box.set_top(rewBox, entry + tpR * (entry - initSL))
+    box.set_bottom(rewBox, entry)
+    box.set_text(rewBox, "Target " + fmt(entry + tpR * (entry - initSL)) + " (2R ref)")
+    label.new(bar_index, low, "BUY " + fmt(entry), style = label.style_label_up, color = color.blue, textcolor = color.white, size = size.small)
+    alert("GOLD CRAWLER " + syminfo.ticker + ": BUY FILLED at " + fmt(entry) + "  stop " + fmt(stop) + " | " +
+         jsonMsg("fill", entry, stop, entry + tpR * (entry - initSL)), alert.freq_once_per_bar)
+
+// ---------------------------------------------------------------- exit on the stop
+if inTrade and low <= stop
+    exitPx = bar_index == entryBar ? stop : math.min(open, stop)
+    r = (exitPx - entry) / (entry - initSL)
+    wins   += r > 0 ? 1 : 0
+    losses += r > 0 ? 0 : 1
+    sumR   += r
+    label.new(bar_index, high, (r > 0 ? "TRAIL " : "STOP ") + fmtR(r) + "R", style = label.style_label_down,
+         color = r > 0 ? color.green : color.red, textcolor = color.white, size = size.small)
+    alert("GOLD CRAWLER " + syminfo.ticker + ": " + (r > 0 ? "TRAILING STOP" : "STOP-LOSS") + " hit at " + fmt(exitPx) + " (" +
+         fmtR(r) + "R) | " + jsonMsg("exit", entry, exitPx, na), alert.freq_once_per_bar)
+    box.set_right(riskBox, time)
+    box.set_right(rewBox, time)
+    inTrade := false
+    level   := na
+
+// keep the active boxes growing to the right
+if inTrade
+    box.set_right(riskBox, time + 4 * 3600000)
+    box.set_right(rewBox, time + 4 * 3600000)
+    line.set_x2(lvlLine, time)
+
+plot(inTrade ? stop : na, "Trailing stop", color.red, 2, plot.style_linebr)
+plot(inTrade ? entry : na, "Entry", color.blue, 1, plot.style_linebr)
+plot(not inTrade and not na(level) ? level : na, "Buy limit", color.orange, 2, plot.style_linebr)
+plot(showNext and not inTrade and na(level) ? hNextHigh : na, "Next breakout level (4H close above it)", color.new(color.gray, 30), 1, plot.style_linebr)
+
+// ---------------------------------------------------------------- panel
+var table panel = table.new(position.top_right, 2, 9, bgcolor = color.new(#16191e, 5), border_color = color.new(#d4af37, 0),
+     border_width = 1, frame_color = #d4af37, frame_width = 2)
+if showPanel and barstate.islast
+    tfOk = timeframe.in_seconds() <= 1800
+    stateTxt = inTrade ? "IN A BUY (stop trails)" : not na(level) ? (confirm30 ? "Waiting for 30m confirmation" : "BUY LIMIT waiting") :
+         (useTrend and not trendUp) ? "1D trend DOWN: no buys" : "Waiting for a 4H breakout"
+    gold = #d4af37
+    table.cell(panel, 0, 0, "GOLD CRAWLER", text_color = gold, text_size = size.small)
+    table.cell(panel, 1, 0, syminfo.ticker + " · 1D>4H>" + (confirm30 ? "30m" : "15m"), text_color = color.white, text_size = size.small)
+    table.cell(panel, 0, 1, "Daily trend", text_color = color.silver, text_size = size.small)
+    table.cell(panel, 1, 1, trendUp ? "UP" : "DOWN", text_color = trendUp ? color.lime : color.red, text_size = size.small)
+    table.cell(panel, 0, 2, "Status", text_color = color.silver, text_size = size.small)
+    table.cell(panel, 1, 2, stateTxt, text_color = inTrade ? color.lime : not na(level) ? color.orange : color.white, text_size = size.small)
+    table.cell(panel, 0, 3, inTrade ? "Entry" : "Buy limit", text_color = color.silver, text_size = size.small)
+    table.cell(panel, 1, 3, fmt(inTrade ? entry : level), text_color = color.white, text_size = size.small)
+    table.cell(panel, 0, 4, "Stop", text_color = color.silver, text_size = size.small)
+    table.cell(panel, 1, 4, fmt(inTrade ? stop : sl), text_color = color.red, text_size = size.small)
+    table.cell(panel, 0, 5, "Target (2R ref)", text_color = color.silver, text_size = size.small)
+    table.cell(panel, 1, 5, fmt(inTrade ? entry + tpR * (entry - initSL) : tp), text_color = color.green, text_size = size.small)
+    table.cell(panel, 0, 6, "Next breakout", text_color = color.silver, text_size = size.small)
+    table.cell(panel, 1, 6, fmt(hNextHigh), text_color = color.white, text_size = size.small)
+    table.cell(panel, 0, 7, "On this chart", text_color = color.silver, text_size = size.small)
+    table.cell(panel, 1, 7, str.tostring(wins + losses) + " trades, " + fmtR(sumR) + "R", text_color = sumR >= 0 ? color.lime : color.red, text_size = size.small)
+    table.cell(panel, 0, 8, "Chart", text_color = color.silver, text_size = size.small)
+    table.cell(panel, 1, 8, tfOk ? "OK (" + timeframe.period + ")" : "Use a 15m chart!", text_color = tfOk ? color.silver : color.red, text_size = size.small)

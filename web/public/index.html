@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0f12">
+<meta name="robots" content="noindex">
+<script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+<title>GOLD CRAWLER · 4 markets</title>
+<style>
+  :root { --bg:#0d0f12; --card:#16191e; --line:#262a31; --text:#e9e6df; --dim:#9a9890; --gold:#d4af37; --up:#4cc38a; --down:#e5675a; --warn:#e8b54a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding-bottom:env(safe-area-inset-bottom); }
+  header { position:sticky; top:0; z-index:5; background:rgba(13,15,18,.92); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); }
+  .bar { max-width:880px; margin:0 auto; padding:12px 16px; display:flex; align-items:center; gap:10px; }
+  .logo { width:30px; height:30px; border-radius:8px; border:2px solid var(--gold); display:grid; place-items:center; color:var(--gold); font-weight:800; font-size:14px; }
+  h1 { font-size:17px; letter-spacing:.08em; margin:0; color:var(--gold); }
+  nav { margin-left:auto; display:flex; gap:4px; }
+  nav a { color:var(--dim); text-decoration:none; padding:6px 10px; border-radius:8px; font-size:14px; }
+  nav a.on { color:var(--text); background:var(--card); }
+  main { max-width:880px; margin:0 auto; padding:16px; }
+  section { display:none; } section.on { display:block; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:14px; }
+  .state { font-size:22px; font-weight:700; margin:2px 0 4px; }
+  .dim { color:var(--dim); } .small { font-size:13px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; vertical-align:1px; background:var(--dim); }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+  .kv { background:#1c2026; border-radius:10px; padding:10px 12px; min-width:0; }
+  .kv b { display:block; font-size:16px; overflow-wrap:anywhere; } .kv span { font-size:12px; color:var(--dim); }
+  .ev { border-top:1px solid var(--line); padding:9px 0; font-size:14px; } .ev:first-child { border-top:0; }
+  .ev time { display:block; font-size:12px; color:var(--dim); }
+  h2 { font-size:15px; margin:0 0 10px; color:var(--gold); letter-spacing:.03em; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { padding:8px 6px; text-align:right; border-top:1px solid var(--line); white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; white-space:normal; }
+  th { color:var(--dim); font-weight:500; border-top:0; }
+  .scroll { overflow-x:auto; margin:0 -16px; padding:0 16px; }
+  .good { color:var(--up); } .bad { color:var(--down); } .meh { color:var(--warn); }
+  .tag { display:inline-block; font-size:11px; padding:1px 6px; border-radius:6px; background:#23272e; color:var(--dim); margin-left:4px; }
+  .steps { counter-reset:s; padding:0; list-style:none; margin:0; }
+  .steps li { counter-increment:s; padding:10px 0 10px 40px; position:relative; border-top:1px solid var(--line); }
+  .steps li:first-child { border-top:0; }
+  .steps li::before { content:counter(s); position:absolute; left:0; top:10px; width:28px; height:28px; border-radius:50%; border:1px solid var(--gold); color:var(--gold); display:grid; place-items:center; font-weight:700; font-size:13px; }
+  .filters { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+  .filters button, .btn { background:#1c2026; color:var(--text); border:1px solid var(--line); border-radius:999px; padding:7px 12px; font:inherit; font-size:13px; cursor:pointer; min-height:36px; }
+  .filters button.on { border-color:var(--gold); color:var(--gold); }
+  input { background:#1c2026; border:1px solid var(--line); color:var(--text); border-radius:10px; padding:9px 12px; font:inherit; width:100%; min-height:40px; }
+  .row { display:flex; gap:8px; margin-top:8px; }
+  .note { font-size:13px; color:var(--dim); }
+  footer { max-width:880px; margin:0 auto; padding:8px 16px 30px; font-size:12px; color:var(--dim); }
+  @media (min-width:640px) { .grid { grid-template-columns:repeat(4,1fr); } }
+  .markets { display:grid; grid-template-columns:1fr; gap:14px; margin-bottom:14px; }
+  .markets .card { margin:0; padding:14px; }
+  @media (min-width:860px) { main { max-width:1180px; } .bar, footer { max-width:1180px; } .markets { grid-template-columns:1fr 1fr; } }
+  .mhead { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; }
+  .mhead .sym { font-size:18px; font-weight:800; letter-spacing:.04em; }
+  .mhead .px { margin-left:auto; font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .mstate { font-weight:600; margin:4px 0 8px; font-size:14px; }
+  .chart { height:230px; border-radius:10px; overflow:hidden; background:#111418; }
+  .legend { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:11px; color:var(--dim); margin-top:6px; }
+  .legend i { display:inline-block; width:14px; height:0; border-top:2px solid; vertical-align:middle; margin-right:4px; }
+  .mgrid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:10px; }
+  .mgrid .kv { padding:8px 10px; } .mgrid .kv b { font-size:14px; font-variant-numeric:tabular-nums; }
+  .chip { font-size:11px; padding:2px 7px; border-radius:999px; background:#23272e; color:var(--dim); }
+  .empty { height:230px; display:grid; place-items:center; text-align:center; color:var(--dim); font-size:13px; padding:20px; background:#111418; border-radius:10px; }
+  @media (max-width:400px) { .mgrid { grid-template-columns:1fr 1fr; } .mhead .px { font-size:17px; } .chart, .empty { height:200px; } .bar { gap:8px; padding:10px 12px; } h1 { font-size:14px; letter-spacing:.03em; } nav a { padding:6px 7px; font-size:13px; } .logo { width:26px; height:26px; font-size:12px; } main { padding:12px; } .scroll { margin:0 -12px; padding:0 12px; } }
+  .tabs2 { display:flex; gap:4px; margin-left:6px; }
+  .tabs2 button { background:#1c2026; color:var(--dim); border:1px solid var(--line); border-radius:999px; padding:2px 9px; font:inherit; font-size:11px; cursor:pointer; min-height:26px; }
+  .tabs2 button.on { color:var(--gold); border-color:var(--gold); }
+  .hist { margin-top:10px; font-size:12px; }
+  .hist div { display:flex; gap:8px; padding:5px 0; border-top:1px solid var(--line); font-variant-numeric:tabular-nums; }
+  .hist div span:first-child { color:var(--dim); min-width:88px; } .hist div span:last-child { margin-left:auto; }
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <div class="logo">GC</div><h1>GOLD CRAWLER</h1>
+  <nav><a href="#live" data-tab="live" class="on">Live</a><a href="#results" data-tab="results">Tests</a><a href="#how" data-tab="how">How</a></nav>
+</div></header>
+
+<main>
+<section id="live" class="on">
+  <div class="card top">
+    <div class="small dim" id="seen"><span class="dot" id="dot"></span>Connecting…</div>
+    <div class="grid acct">
+      <div class="kv"><span>Mode</span><b id="mode">—</b></div>
+      <div class="kv"><span>Entry</span><b id="entry">—</b></div>
+      <div class="kv"><span>Session (UTC)</span><b id="sess">—</b></div>
+      <div class="kv"><span>Last scan</span><b id="scan">—</b></div>
+    </div>
+  </div>
+  <div class="markets" id="markets"></div>
+  <div class="card"><h2>Signal feed</h2><div id="events" class="dim small">Nothing yet.</div></div>
+</section>
+
+<section id="results">
+  <div class="card">
+    <h2>The same rules on other markets</h2>
+    <p class="note">Past prices, 1% risk a trade, costs included. Profit factor = money won ÷ money lost (above 1.3 is decent, under 1 loses). "Thirds" splits each market's history into three equal parts: a real edge should hold in all three. Markets with only 2–3 years of hourly prices (stocks, futures) have too few trades to trust.</p>
+    <div class="filters" id="groups"></div>
+    <div class="scroll"><table id="tbl"><thead><tr>
+      <th>Market</th><th>Years</th><th>Buys</th><th>Buy PF</th><th>Buy thirds</th><th>Sells</th><th>Sell PF</th><th>Both: gain</th><th>Worst drop</th>
+    </tr></thead><tbody></tbody></table></div>
+    <p class="note" id="asof"></p>
+  </div>
+</section>
+
+<section id="how">
+  <div class="card">
+    <h2>How GOLD CRAWLER works</h2>
+    <ol class="steps">
+      <li><b>1D plans the direction.</b> Buys only when the last daily close is above its 50-day average.</li>
+      <li><b>4H gives the signal.</b> A 4-hour candle closes above the highest high of the 100 candles before it.</li>
+      <li><b>15m executes.</b> A buy limit waits at the broken level for 24 hours. Stop 1 ATR below the level, then it trails 1.5 ATR behind the best 4-hour close. The "target" line is a 2R reference only: the tested exit is the trailing stop.</li>
+      <li><b>Buys only, four markets.</b> Gold (XAUUSD), USDJPY, Bitcoin and Ethereum.</li>
+      <li><b>News filter.</b> Gold and USDJPY: no entries 15 minutes either side of high-impact USD (and JPY) news. Crypto ignores news. VWAP and volume are shown for information only.</li>
+      <li><b>Runs in the cloud.</b> A free scanner checks every 15 minutes, posts setups here and sends them to your Telegram, even with your MacBook off. It places no trades: you decide and trade by hand.</li>
+    </ol>
+  </div>
+  <div class="card">
+    <h2>Be honest with yourself</h2>
+    <p class="note">Prices here come from free public feeds. Gold candles are COMEX futures shifted to the live spot price, so levels can differ from your broker by a few dollars (more on futures roll days). Always check a setup on your TradingView chart. Tests on past prices win about 4 trades in 10, with losing years and streaks of 8 losses. This is not financial advice.</p>
+  </div>
+</section>
+</main>
+<footer>GOLD CRAWLER · cloud scan every 15 minutes · prices refresh every 20 seconds · not financial advice</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const tabs = () => { const t = (location.hash || '#live').slice(1);
+  document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === t));
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.tab === t)); };
+addEventListener('hashchange', tabs); tabs();
+
+const ago = t => { const s = (Date.now() - new Date(t)) / 1000; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 172800 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
+const SYMS = ['XAUUSD', 'USDJPY', 'BTCUSD', 'ETHUSD'];
+const NAMES = { XAUUSD: 'Gold', USDJPY: 'Dollar / Yen', BTCUSD: 'Bitcoin', ETHUSD: 'Ethereum' };
+const LC = window.LightweightCharts, CH = {}, M = {}, VIEW = {};
+const esc = t => String(t).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
+const num = (x, d) => x === undefined || x === null || x === '' ? '—' : Number(x).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+const when = t => new Date(t).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const STATUS = { waiting: ['Waiting', 'meh'], open: ['Open', 'good'], won: ['Won', 'good'], lost: ['Lost', 'bad'], expired: ['Not filled', 'dim'], replaced: ['Replaced', 'dim'] };
+
+$('markets').innerHTML = SYMS.map(s => `<div class="card" id="c-${s}">
+  <div class="mhead"><span class="sym">${s}</span><span class="dim small">${NAMES[s]}</span><span class="chip" id="t-${s}">—</span><span class="px" id="p-${s}">—</span></div>
+  <div class="mstate dim" id="s-${s}">Waiting for the first scan…</div>
+  <div class="chart" id="g-${s}"></div>
+  <div class="legend"><span><i style="border-color:#e8b54a;border-top-style:dashed"></i>Buy limit</span><span><i style="border-color:#3b82f6"></i>Entry</span><span><i style="border-color:#e5675a"></i>Stop</span><span><i style="border-color:#4cc38a"></i>Target (2R ref)</span><span><i style="border-color:#8b8b8b;border-top-style:dotted"></i>Breakout level</span>
+    <span class="tabs2" id="v-${s}"><button data-v="4h" class="on">4H</button><button data-v="15m">15m</button></span></div>
+  <div class="mgrid">
+    <div class="kv"><span>Spread / limit</span><b id="sp-${s}">—</b></div>
+    <div class="kv"><span>Session VWAP</span><b id="vw-${s}">—</b></div>
+    <div class="kv"><span>4H volume</span><b id="vo-${s}">—</b></div>
+    <div class="kv"><span>Breakout level</span><b id="bl-${s}">—</b></div>
+    <div class="kv"><span>Last 6 weeks</span><b id="pf-${s}">—</b></div>
+    <div class="kv"><span>News filter</span><b id="nw-${s}">—</b></div>
+  </div>
+  <div class="hist" id="h-${s}"></div></div>`).join('');
+SYMS.forEach(s => $('v-' + s).onclick = e => { const v = e.target.dataset.v; if (!v) return; VIEW[s] = v;
+  [...$('v-' + s).children].forEach(b => b.classList.toggle('on', b.dataset.v === v)); if (CH[s]) CH[s].fitted = false; drawCard(s, M[s]); });
+
+function chartFor(sym) {
+  if (CH[sym] || !LC) return CH[sym];
+  const chart = LC.createChart($('g-' + sym), { autoSize: true,
+    layout: { background: { color: '#111418' }, textColor: '#9a9890', fontSize: 11 },
+    grid: { vertLines: { color: '#1b1f25' }, horzLines: { color: '#1b1f25' } },
+    rightPriceScale: { borderColor: '#262a31' }, timeScale: { borderColor: '#262a31', timeVisible: true },
+    handleScroll: { vertTouchDrag: false }, crosshair: { mode: 1 } });
+  const series = chart.addCandlestickSeries({ upColor: '#4cc38a', downColor: '#e5675a', borderVisible: false, wickUpColor: '#4cc38a', wickDownColor: '#e5675a' });
+  return CH[sym] = { chart, series, lines: [], fitted: false, last: null };
+}
+
+function drawCard(sym, m) {
+  if (!m || !m.available) {
+    $('s-' + sym).textContent = m ? 'Price feed failed on the last scan: ' + (m.error || '') : 'Waiting for the first scan…';
+    if (!CH[sym]) $('g-' + sym).outerHTML = `<div class="empty" id="g-${sym}">No data yet. The cloud scanner fills this card every hour and on every new setup.</div>`;
+    return;
+  }
+  if ($('g-' + sym).className === 'empty') $('g-' + sym).outerHTML = `<div class="chart" id="g-${sym}"></div>`;
+  const d = m.digits ?? 2;
+  $('t-' + sym).textContent = 'trend ' + (m.trend || '?'); $('t-' + sym).style.color = m.trend === 'UP' ? 'var(--up)' : m.trend === 'DOWN' ? 'var(--down)' : '';
+  $('s-' + sym).textContent = m.state || '—';
+  $('s-' + sym).style.color = /IN A BUY/.test(m.state) ? 'var(--up)' : /LIMIT/.test(m.state) ? 'var(--warn)' : /DOWN/.test(m.state) ? 'var(--down)' : '';
+  quote(sym, m.bid, m.ask, m.spreadLimit, d);
+  $('vw-' + sym).innerHTML = m.vwap ? `${num(m.vwap, d)} <span class="${m.price >= m.vwap ? 'good' : 'bad'}">${m.price >= m.vwap ? '▲' : '▼'}</span>` : '<span class="dim">no volume</span>';
+  $('vo-' + sym).textContent = m.volRatio ? m.volRatio.toFixed(1) + '× normal' : '—';
+  $('bl-' + sym).textContent = num(m.buyLevel, d);
+  $('pf-' + sym).innerHTML = m.trades ? `<span class="${m.sumR >= 0 ? 'good' : 'bad'}">${m.sumR >= 0 ? '+' : ''}${m.sumR}R</span> <span class="dim small">${m.trades} trades</span>` : '<span class="dim">no trades</span>';
+  $('nw-' + sym).textContent = !m.news ? 'Off (crypto)' : (m.newsText || 'On');
+  $('nw-' + sym).style.color = /PAUSED/.test(m.newsText) ? 'var(--down)' : '';
+  $('h-' + sym).innerHTML = (m.history || []).slice(0, 5).map(h => { const [txt, cls] = STATUS[h.status] || [h.status, ''];
+    return `<div><span>${when(h.setup)}</span><span>Buy ${num(h.entry, d)} · SL ${num(h.sl, d)}</span><span class="${cls}">${txt}${h.r !== null && h.r !== undefined ? ' ' + (h.r > 0 ? '+' : '') + h.r + 'R' : ''}</span></div>`; }).join('');
+  const c = chartFor(sym); if (!c) return;
+  const v15 = VIEW[sym] === '15m', raw = (v15 ? m.candles15 : m.candles) || [];
+  const candles = raw.map(([time, open, high, low, close]) => ({ time, open, high, low, close }));
+  c.step = v15 ? 900 : 14400; c.last = candles.length ? { ...candles[candles.length - 1] } : null; c.d = d;
+  c.series.applyOptions({ priceFormat: { type: 'price', precision: d, minMove: Math.pow(10, -d) } });
+  c.series.setData(candles);
+  const barAt = t => { let b = null; for (const k of candles) { if (k.time <= t) b = k.time; else break; } return b; };
+  c.series.setMarkers((m.deals || []).map(x => { const time = barAt(x.t); if (time === null) return null;
+    return x.kind === 'in' ? { time, position: 'belowBar', shape: 'arrowUp', color: '#3b82f6', text: 'Buy' }
+      : { time, position: 'aboveBar', shape: 'arrowDown', color: x.r > 0 ? '#4cc38a' : '#e5675a', text: (x.r > 0 ? '+' : '') + x.r + 'R' }; })
+    .filter(Boolean).sort((a, b) => a.time - b.time));
+  c.lines.forEach(l => c.series.removePriceLine(l)); c.lines = [];
+  const S = LC.LineStyle, add = (price, color, style, title) => { if (price > 0) c.lines.push(c.series.createPriceLine({ price, color, lineWidth: 2, lineStyle: style, axisLabelVisible: true, title })); };
+  if (m.pending) { add(m.pending.price, '#e8b54a', S.Dashed, 'Buy limit'); add(m.pending.sl, '#e5675a', S.Solid, 'Stop'); add(m.pending.tp, '#4cc38a', S.Solid, 'Target 2R'); }
+  if (m.position) { add(m.position.entry, '#3b82f6', S.Solid, 'Entry'); add(m.position.sl, '#e5675a', S.Solid, 'Stop'); add(m.position.tp, '#4cc38a', S.Solid, 'Target 2R'); }
+  if (!m.pending && !m.position && m.buyLevel) add(m.buyLevel, '#8b8b8b', S.Dotted, 'Breakout');
+  if (!c.fitted && candles.length) { c.chart.timeScale().setVisibleLogicalRange({ from: candles.length - 60, to: candles.length + 3 }); c.fitted = true; }
+}
+
+// live price: header number, spread, and the forming candle on the chart
+function quote(sym, bid, ask, limit, d) {
+  if (!(bid > 0)) return;
+  const px = (bid + ask) / 2, sp = ask - bid, ok = !(limit > 0) || sp <= limit;
+  $('p-' + sym).textContent = num(px, d);
+  $('sp-' + sym).innerHTML = `<span class="${ok ? 'good' : 'bad'}">${num(sp, d)}</span> <span class="dim">/ ${limit > 0 ? num(limit, d) : '—'}</span>`;
+  const c = CH[sym]; if (!c || !c.last) return;
+  const now = Math.floor(Date.now() / 1000), t = c.last.time + c.step;
+  if (now < t) return;                                    // market closed since the last candle
+  const open = Math.floor((now - t) / c.step) * c.step + t;
+  if (!c.live || c.live.time !== open) c.live = { time: open, open: px, high: px, low: px, close: px };
+  c.live = { ...c.live, high: Math.max(c.live.high, px), low: Math.min(c.live.low, px), close: px };
+  try { c.series.update(c.live); } catch { }
+}
+async function quotes() {
+  try { const q = await (await fetch('/api/quotes', { cache: 'no-store' })).json();
+    SYMS.forEach(s => { const m = M[s]; if (q[s] && m && m.available) quote(s, q[s].bid, q[s].ask, m.spreadLimit, m.digits); });
+  } catch { }
+}
+
+async function load() {
+  try {
+    const j = await (await fetch('/api/status', { cache: 'no-store' })).json();
+    const s = j.snapshot;
+    if (!s) $('seen').innerHTML = '<span class="dot"></span>The cloud scanner has not reported yet.';
+    else {
+      const mins = (Date.now() - new Date(j.receivedAt)) / 60000, alive = mins < 100;
+      $('seen').innerHTML = `<span class="dot" style="background:${alive ? 'var(--up)' : 'var(--down)'}"></span>${alive ? 'Online' : 'Offline: no scan for ' + ago(j.receivedAt).replace(' ago', '')} · candles from free public feeds`;
+      $('mode').textContent = s.mode || '—'; $('sess').textContent = s.session || '—';
+      $('entry').textContent = s.entry || '—'; $('scan').textContent = ago(j.receivedAt);
+    }
+    $('events').innerHTML = (j.events || []).length ? j.events.slice(0, 40).map(e => `<div class="ev"><time>${when(e.t)}${e.symbol ? ' · ' + esc(e.symbol) : ''}</time>${esc(e.text)}</div>`).join('') : 'Nothing yet.';
+    SYMS.forEach(sym => { M[sym] = s?.markets?.[sym]; try { drawCard(sym, M[sym]); } catch (e) { console.error(e); } });
+    quotes();
+  } catch (e) { $('seen').innerHTML = '<span class="dot"></span>Could not reach the server'; }
+}
+load(); setInterval(load, 300000); setInterval(quotes, 20000);
+
+let RES = [], GROUP = 'all';
+const cls = pf => pf === null || isNaN(pf) ? 'dim' : pf >= 1.3 ? 'good' : pf >= 1 ? 'meh' : 'bad';
+const pf = x => x === null || x === undefined || isNaN(x) ? '—' : x >= 99 ? 'no loss' : x.toFixed(2);
+function table() {
+  const rows = RES.filter(r => GROUP === 'all' || r.group === GROUP);
+  document.querySelector('#tbl tbody').innerHTML = rows.map(r => `<tr>
+    <td>${r.market}<span class="tag">${r.res}</span></td><td>${r.years}</td>
+    <td>${r.buy.n}</td><td class="${cls(r.buy.PF)}">${pf(r.buy.PF)}</td>
+    <td>${r.buy.thirds.map(x => `<span class="${cls(x)}">${pf(x)}</span>`).join(' / ')}</td>
+    <td>${r.sell.n}</td><td class="${cls(r.sell.PF)}">${pf(r.sell.PF)}</td>
+    <td class="${r.both.gain >= 0 ? 'good' : 'bad'}">${r.both.gain}%</td><td>${r.both.dd}%</td></tr>`).join('');
+}
+fetch('/results.json').then(r => r.json()).then(j => {
+  RES = j.rows; $('asof').textContent = 'Tested ' + j.date + '. ' + j.note;
+  const groups = ['all', ...new Set(RES.map(r => r.group))];
+  $('groups').innerHTML = groups.map(g => `<button data-g="${g}" class="${g === 'all' ? 'on' : ''}">${g}</button>`).join('');
+  $('groups').onclick = e => { if (!e.target.dataset.g) return; GROUP = e.target.dataset.g;
+    [...$('groups').children].forEach(b => b.classList.toggle('on', b.dataset.g === GROUP)); table(); };
+  table();
+}).catch(() => {});
+</script>
+</body>
+</html>
