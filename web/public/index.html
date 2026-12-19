@@ -3,7 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0d0f12">
+<meta name="theme-color" content="#0b0e14">
+<link rel="manifest" href="/manifest.json" />
+<link rel="icon" href="/icon-512.png" />
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Gold Crawler">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="robots" content="noindex">
 <script src="/lib/lightweight-charts-4.2.3.js"></script>
 <title>GOLD CRAWLER · 4 markets</title>
@@ -13,7 +21,7 @@
   body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding-bottom:env(safe-area-inset-bottom); }
   header { position:sticky; top:0; z-index:5; background:rgba(13,15,18,.92); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); }
   .bar { max-width:880px; margin:0 auto; padding:12px 16px; display:flex; align-items:center; gap:10px; }
-  .logo { width:30px; height:30px; border-radius:8px; border:2px solid var(--gold); display:grid; place-items:center; color:var(--gold); font-weight:800; font-size:14px; }
+  .logo { width:38px; height:38px; flex:none; display:block; filter:drop-shadow(0 0 6px rgba(212,175,55,.35)); }
   h1 { font-size:17px; letter-spacing:.08em; margin:0; color:var(--gold); }
   nav { margin-left:auto; display:flex; gap:4px; }
   nav a { color:var(--dim); text-decoration:none; padding:6px 10px; border-radius:8px; font-size:14px; }
@@ -63,7 +71,7 @@
   .mgrid .kv { padding:8px 10px; } .mgrid .kv b { font-size:14px; font-variant-numeric:tabular-nums; }
   .chip { font-size:11px; padding:2px 7px; border-radius:999px; background:#23272e; color:var(--dim); }
   .empty { height:230px; display:grid; place-items:center; text-align:center; color:var(--dim); font-size:13px; padding:20px; background:#111418; border-radius:10px; }
-  @media (max-width:400px) { .mgrid { grid-template-columns:1fr 1fr; } .mhead .px { font-size:17px; } .chart, .empty { height:200px; } .bar { gap:8px; padding:10px 12px; } h1 { font-size:14px; letter-spacing:.03em; } nav a { padding:6px 7px; font-size:13px; } .logo { width:26px; height:26px; font-size:12px; } main { padding:12px; } .scroll { margin:0 -12px; padding:0 12px; } }
+  @media (max-width:400px) { .mgrid { grid-template-columns:1fr 1fr; } .mhead .px { font-size:17px; } .chart, .empty { height:200px; } .bar { gap:8px; padding:10px 12px; } h1 { font-size:14px; letter-spacing:.03em; } nav a { padding:6px 7px; font-size:13px; } .logo { width:32px; height:32px; } main { padding:12px; } .scroll { margin:0 -12px; padding:0 12px; } }
   .tabs2 { display:flex; gap:4px; margin-left:6px; }
   .tabs2 button { background:#1c2026; color:var(--dim); border:1px solid var(--line); border-radius:999px; padding:2px 9px; font:inherit; font-size:11px; cursor:pointer; min-height:26px; }
   .tabs2 button.on { color:var(--gold); border-color:var(--gold); }
@@ -74,7 +82,7 @@
 </head>
 <body>
 <header><div class="bar">
-  <div class="logo">GC</div><h1>GOLD CRAWLER</h1>
+  <img class="logo" src="/logo-160.png" alt="" width="38" height="38"><h1>GOLD CRAWLER</h1>
   <nav><a href="#live" data-tab="live" class="on">Live</a><a href="#results" data-tab="results">Tests</a><a href="#how" data-tab="how">How</a></nav>
 </div></header>
 
@@ -284,6 +292,11 @@ fetch('/results.json').then(r => r.json()).then(j => {
     [...$('groups').children].forEach(b => b.classList.toggle('on', b.dataset.g === GROUP)); table(); };
   table();
 }).catch(() => {});
+</script>
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}
 </script>
 </body>
 </html>
