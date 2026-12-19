@@ -74,13 +74,18 @@ def web_update():
     before = status().get("receivedAt")
     time.sleep(1)
     c.run_once(force_snapshot=True)                 # real scan, real prices
-    after = status()
-    got = after.get("receivedAt")
-    assert got and got != before, f"dashboard not updated (before {before}, after {got})"
+    t0 = time.time()
+    while True:                                     # the site keeps its last read for up to 30 s
+        after = status()
+        got = after.get("receivedAt")
+        if (got and got != before) or time.time() - t0 > 60:
+            break
+        time.sleep(5)
+    assert got and got != before, f"dashboard not updated within 60 s (before {before}, after {got})"
     mk = after["snapshot"]["markets"]
     missing = [s for s in c.MARKETS if not mk.get(s, {}).get("available")]
     assert not missing, f"markets missing on the dashboard: {missing}"
-    return f"dashboard updated {before} -> {got}; all 4 markets on it; {len(after.get('events', []))} events in the feed"
+    return f"dashboard updated {before} -> {got} (visible after {time.time() - t0:.0f} s); all 4 markets on it; {len(after.get('events', []))} events in the feed"
 
 
 check("B website rejects a wrong password", web_auth)
