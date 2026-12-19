@@ -8,9 +8,8 @@ fills, stop moves and exits go to your Telegram and to https://gold-crawler-live
 ## Secrets (Settings > Secrets and variables > Actions > New repository secret)
 | Name | Value |
 |---|---|
-| TELEGRAM_BOT_TOKEN |9049044383:AAGAdAiSnR-NAEHL5Pag0prP10zIVtJVZvg
-|
-| TELEGRAM_CHAT_ID |9049044383(press Start in your own bot first) |
+| TELEGRAM_BOT_TOKEN | from @BotFather (paste it ONLY into GitHub secrets, never into a file) |
+| TELEGRAM_CHAT_ID | your own chat id (not the bot's): message the bot, then read it from getUpdates or @userinfobot |
 | VERCEL_WEBHOOK_URL | https://gold-crawler-live.vercel.app/api/tv-webhook |
 | WEBHOOK_SECRET | the same password as WEBHOOK_SECRET on Vercel |
 
