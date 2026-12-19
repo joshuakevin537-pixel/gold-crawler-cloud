@@ -61,8 +61,12 @@ export function mergeTrades(j, snapshot) {
 }
 
 export async function readBody(req) {
-  if (req.body && typeof req.body === 'object') return req.body;
-  let raw = typeof req.body === 'string' ? req.body : '';
+  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+    const k = Object.keys(req.body);   // JSON sent as a form (no content-type): { '{"a":1}': '' }
+    if (k.length === 1 && req.body[k[0]] === '' && /^\s*[{[]/.test(k[0])) { try { return JSON.parse(k[0]); } catch { } }
+    return req.body;
+  }
+  let raw = typeof req.body === 'string' ? req.body : Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
   if (!raw) for await (const c of req) raw += c;
   return JSON.parse(raw.replace(/\u0000+$/, '') || '{}');
 }
