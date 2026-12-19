@@ -75,6 +75,25 @@
   .tabs2 { display:flex; gap:4px; margin-left:6px; }
   .tabs2 button { background:#1c2026; color:var(--dim); border:1px solid var(--line); border-radius:999px; padding:2px 9px; font:inherit; font-size:11px; cursor:pointer; min-height:26px; }
   .tabs2 button.on { color:var(--gold); border-color:var(--gold); }
+  .ibtn { background:#1c2026; color:var(--dim); border:1px solid var(--line); border-radius:999px; min-width:34px; height:34px; padding:0 10px; font:inherit; font-size:13px; cursor:pointer; display:inline-grid; place-items:center; }
+  .ibtn:hover, .ibtn.on { color:var(--gold); border-color:var(--gold); }
+  .mtools { display:flex; gap:6px; align-items:center; }
+  .mhead .sym, .mhead .dim { cursor:pointer; }
+  .info { margin-top:10px; background:#111418; border:1px solid var(--line); border-radius:10px; padding:12px; font-size:13px; }
+  .info h3 { margin:0 0 8px; font-size:13px; color:var(--gold); letter-spacing:.03em; }
+  .info dl { display:grid; grid-template-columns:auto 1fr; gap:6px 12px; margin:0 0 10px; }
+  .info dt { color:var(--dim); } .info dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+  .info p { margin:0 0 10px; color:var(--dim); }
+  .info .row { margin-top:0; }
+  .xbtn { display:none; }
+  body.focus { overflow:hidden; }
+  body.focus .markets > .card:not(.big) { display:none; }
+  .markets .card.big { position:fixed; inset:0; z-index:20; margin:0; border:0; border-radius:0; overflow-y:auto; -webkit-overflow-scrolling:touch;
+    padding:calc(12px + env(safe-area-inset-top)) max(16px, calc((100vw - 1100px) / 2)) calc(24px + env(safe-area-inset-bottom)); }
+  .card.big .chart, .card.big .empty { height:min(60vh, 600px); }
+  .card.big .xbtn { display:inline-grid; } .card.big .ebtn { display:none; }
+  @media (min-width:860px) { .card.big .info dl { grid-template-columns:auto 1fr auto 1fr; } }
+  .toast { position:fixed; left:50%; bottom:calc(20px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:#23272e; color:var(--text); padding:9px 14px; border-radius:999px; font-size:13px; z-index:30; display:none; }
   .hist { margin-top:10px; font-size:12px; }
   .hist div { display:flex; gap:8px; padding:5px 0; border-top:1px solid var(--line); font-variant-numeric:tabular-nums; }
   .hist div span:first-child { color:var(--dim); min-width:88px; } .hist div span:last-child { margin-left:auto; }
@@ -165,7 +184,8 @@ async function heartbeat() {
 const STATUS = { waiting: ['Waiting', 'meh'], open: ['Open', 'good'], won: ['Won', 'good'], lost: ['Lost', 'bad'], expired: ['Not filled', 'dim'], replaced: ['Replaced', 'dim'] };
 
 $('markets').innerHTML = SYMS.map(s => `<div class="card" id="c-${s}">
-  <div class="mhead"><span class="sym">${s}</span><span class="dim small">${NAMES[s]}</span><span class="chip" id="t-${s}">—</span><span class="px" id="p-${s}">—</span></div>
+  <div class="mhead"><span class="sym">${s}</span><span class="dim small">${NAMES[s]}</span><span class="chip" id="t-${s}">—</span><span class="px" id="p-${s}">—</span>
+    <span class="mtools"><button class="ibtn" data-act="info" aria-label="Info for ${s}" title="Info">Info</button><button class="ibtn ebtn" data-act="open" aria-label="Show ${s} full screen" title="Full screen">⤢</button><button class="ibtn xbtn" data-act="close" aria-label="Close" title="Close">✕</button></span></div>
   <div class="mstate dim" id="s-${s}">Waiting for the first scan…</div>
   <div class="chart" id="g-${s}"></div>
   <div class="legend"><span><i style="border-color:#e8b54a;border-top-style:dashed"></i>Buy limit</span><span><i style="border-color:#3b82f6"></i>Entry</span><span><i style="border-color:#e5675a"></i>Stop</span><span><i style="border-color:#4cc38a"></i>Target (2R ref)</span><span><i style="border-color:#8b8b8b;border-top-style:dotted"></i>Breakout level</span>
@@ -178,9 +198,79 @@ $('markets').innerHTML = SYMS.map(s => `<div class="card" id="c-${s}">
     <div class="kv"><span>Last 6 weeks</span><b id="pf-${s}">—</b></div>
     <div class="kv"><span>News filter</span><b id="nw-${s}">—</b></div>
   </div>
+  <div class="info" id="i-${s}" hidden></div>
   <div class="hist" id="h-${s}"></div></div>`).join('');
+document.body.insertAdjacentHTML('beforeend', '<div class="toast" id="toast"></div>');
 SYMS.forEach(s => $('v-' + s).onclick = e => { const v = e.target.dataset.v; if (!v) return; VIEW[s] = v;
   [...$('v-' + s).children].forEach(b => b.classList.toggle('on', b.dataset.v === v)); if (CH[s]) CH[s].fitted = false; drawCard(s, M[s]); });
+
+// ---- tap a card to see it alone (full screen), Info panel, Share ----
+let BIG = null;
+function openCard(sym) {
+  if (BIG === sym) return;
+  if (BIG) closeCard(true);
+  BIG = sym; document.body.classList.add('focus'); $('c-' + sym).classList.add('big');
+  showInfo(sym, true); $('c-' + sym).scrollTop = 0;
+  if (CH[sym]) { CH[sym].fitted = false; CH[sym].wide = true; drawCard(sym, M[sym]); }
+  if (history.state?.card !== sym) history.pushState({ card: sym }, '', location.hash || '#live');
+}
+function closeCard(silent) {
+  if (!BIG) return; const sym = BIG; BIG = null;
+  document.body.classList.remove('focus'); $('c-' + sym).classList.remove('big'); showInfo(sym, false);
+  if (CH[sym]) { CH[sym].fitted = false; CH[sym].wide = false; drawCard(sym, M[sym]); }
+  if (!silent && history.state?.card) history.back();
+  $('c-' + sym).scrollIntoView({ block: 'nearest' });
+}
+addEventListener('popstate', () => { if (BIG) closeCard(true); });
+addEventListener('keydown', e => { if (e.key === 'Escape') closeCard(); });
+let refitT; addEventListener('resize', () => { clearTimeout(refitT); refitT = setTimeout(() => { if (BIG && CH[BIG]) { CH[BIG].fitted = false; drawCard(BIG, M[BIG]); } }, 150); });
+function showInfo(sym, on) {
+  const box = $('i-' + sym); on = on ?? box.hidden; box.hidden = !on;
+  $('c-' + sym).querySelector('[data-act=info]').classList.toggle('on', on);
+  if (on) box.innerHTML = infoHTML(sym, M[sym]);
+}
+SYMS.forEach(s => $('c-' + s).querySelector('.mhead').onclick = e => {
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (act === 'info') return showInfo(s);
+  if (act === 'close') return closeCard();
+  if (act === 'open' || e.target.closest('.sym, .dim')) return openCard(s);
+});
+function infoFacts(sym, m) {
+  if (!m || !m.available) return null;
+  const d = m.digits ?? 2, f = x => num(x, d), live = $('p-' + sym).textContent.replace(/,/g, ''), px = Number(live) || m.price;
+  const rows = [['Price now', f(px)], ['Daily trend', m.trend === 'UP' ? 'UP: buys allowed' : (m.trend || '?') + ': no buys']];
+  if (m.bid) rows.push(['Bid / ask', f(m.bid) + ' / ' + f(m.ask)]);
+  rows.push(['Spread / limit', f(m.spread) + ' / ' + (m.spreadLimit > 0 ? f(m.spreadLimit) : '—')]);
+  if (m.buyLevel) { const gap = m.buyLevel - px; rows.push(['Breakout level', f(m.buyLevel)],
+    ['Distance to it', (gap >= 0 ? f(gap) + ' above price' : f(-gap) + ' below price') + (m.atr ? ` (${(Math.abs(gap) / m.atr).toFixed(1)} ATR)` : '')]); }
+  if (m.atr) rows.push(['4H ATR (stop size)', f(m.atr)]);
+  if (m.pending) { const risk = m.pending.price - m.pending.sl;
+    rows.push(['Buy limit', f(m.pending.price)], ['Stop', f(m.pending.sl)], ['Target (2R ref)', f(m.pending.tp)], ['Risk per unit', f(risk)]); }
+  if (m.position) { const risk = m.position.entry - m.position.sl, r = risk > 0 ? (px - m.position.entry) / risk : 0;
+    rows.push(['Entry', f(m.position.entry)], ['Stop (trailing)', f(m.position.sl)], ['Target (2R ref)', f(m.position.tp)], ['Open result', (r >= 0 ? '+' : '') + r.toFixed(2) + 'R']); }
+  rows.push(['Session VWAP', m.vwap ? f(m.vwap) + (px >= m.vwap ? ' (price above)' : ' (price below)') : 'no volume'],
+    ['4H volume', m.volRatio ? m.volRatio.toFixed(1) + '× normal' : '—'],
+    ['News filter', !m.news ? 'Off (crypto)' : (m.newsText || 'On')],
+    ['Last 6 weeks', m.trades ? `${m.sumR >= 0 ? '+' : ''}${m.sumR}R from ${m.trades} trades` : 'no closed trades'],
+    ['Data from', m.source || '—']);
+  return { state: m.state || '—', rows };
+}
+function infoHTML(sym, m) {
+  const x = infoFacts(sym, m);
+  if (!x) return '<p>No data yet for this market. It fills in after the next cloud scan.</p>';
+  return `<h3>${sym} · ${esc(NAMES[sym])}</h3><p>${esc(x.state)}</p>
+    <dl>${x.rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+    <div class="row"><button class="btn" onclick="shareCard('${sym}')">Share</button><button class="btn" onclick="copyCard('${sym}')">Copy</button></div>
+    <p class="small" style="margin:8px 0 0">Signals only, not financial advice. Check the setup on your own chart first.</p>`;
+}
+function infoText(sym) {
+  const x = infoFacts(sym, M[sym]); if (!x) return `${sym}: no data yet`;
+  return `GOLD CRAWLER · ${sym} (${NAMES[sym]})\n${x.state}\n` + x.rows.map(([k, v]) => `${k}: ${v}`).join('\n') + `\n${location.origin}`;
+}
+function toast(t) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = 'none', 2200); }
+async function copyCard(sym) { try { await navigator.clipboard.writeText(infoText(sym)); toast('Copied'); } catch { toast('Could not copy'); } }
+async function shareCard(sym) { const text = infoText(sym);
+  if (navigator.share) { try { await navigator.share({ title: 'GOLD CRAWLER · ' + sym, text }); } catch { } } else copyCard(sym); }
 
 function chartFor(sym) {
   if (CH[sym] || !LC) return CH[sym];
@@ -229,7 +319,8 @@ function drawCard(sym, m) {
   if (m.pending) { add(m.pending.price, '#e8b54a', S.Dashed, 'Buy limit'); add(m.pending.sl, '#e5675a', S.Solid, 'Stop'); add(m.pending.tp, '#4cc38a', S.Solid, 'Target 2R'); }
   if (m.position) { add(m.position.entry, '#3b82f6', S.Solid, 'Entry'); add(m.position.sl, '#e5675a', S.Solid, 'Stop'); add(m.position.tp, '#4cc38a', S.Solid, 'Target 2R'); }
   if (!m.pending && !m.position && m.buyLevel) add(m.buyLevel, '#8b8b8b', S.Dotted, 'Breakout');
-  if (!c.fitted && candles.length) { c.chart.timeScale().setVisibleLogicalRange({ from: candles.length - 60, to: candles.length + 3 }); c.fitted = true; }
+  if (!c.fitted && candles.length) { c.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, candles.length - (c.wide ? 120 : 60)), to: candles.length + 3 }); c.fitted = true; }
+  if (!$('i-' + sym).hidden) $('i-' + sym).innerHTML = infoHTML(sym, m);
 }
 
 // live price: header number, spread, and the forming candle on the chart
