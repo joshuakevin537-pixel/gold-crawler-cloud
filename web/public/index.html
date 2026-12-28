@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="robots" content="noindex">
 <script src="/lib/lightweight-charts-4.2.3.js"></script>
-<title>GOLD CRAWLER · 4 markets</title>
+<title>GOLD CRAWLER</title>
 <style>
   :root { --bg:#0d0f12; --card:#16191e; --line:#262a31; --text:#e9e6df; --dim:#9a9890; --gold:#d4af37; --up:#4cc38a; --down:#e5675a; --warn:#e8b54a; }
   * { box-sizing:border-box; }
@@ -115,27 +115,75 @@
   .hist { margin-top:10px; font-size:12px; }
   .hist div { display:flex; gap:8px; padding:5px 0; border-top:1px solid var(--line); font-variant-numeric:tabular-nums; }
   .hist div span:first-child { color:var(--dim); min-width:88px; } .hist div span:last-child { margin-left:auto; }
+
+  /* ---- dashboard layout ---- */
+  [hidden] { display:none !important; }
+  button:focus-visible, a:focus-visible, input:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+  h2 { color:var(--text); font-size:16px; letter-spacing:0; }
+  .sec { display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin:22px 2px 10px; } .sec h2 { margin:0; }
+  .shead { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
+  .shead b { display:block; font-size:19px; line-height:1.25; } .shead p { margin:3px 0 0; color:var(--dim); font-size:14px; }
+  #seen { font-size:12px; color:var(--dim); white-space:nowrap; padding-top:4px; }
+  .track { display:flex; gap:3px; margin-top:16px; position:relative; }
+  .track div { min-width:0; } .track i { display:block; font-style:normal; font-size:12px; line-height:26px; height:26px; text-align:center; border-radius:6px; background:#20242b; color:var(--dim); overflow:hidden; }
+  .track .main i { background:rgba(212,175,55,.2); color:var(--gold); } .track .now i { box-shadow:inset 0 0 0 1px var(--gold); color:var(--text); }
+  .track small { display:block; margin-top:4px; font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums; }
+  .track .pin { position:absolute; top:-8px; width:3px; height:7px; margin-left:-1px; border-radius:2px; background:var(--text); }
+  .closed .track { opacity:.45; } .closed .pin { display:none; }
+  .sigs { display:grid; gap:12px; } @media (min-width:760px) { .sigs { grid-template-columns:repeat(auto-fit, minmax(330px, 1fr)); } }
+  .sig { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 16px; }
+  .sig header { all:unset; display:flex; align-items:center; gap:8px; } .sig header b { font-size:17px; } .sig header .px { margin-left:auto; color:var(--dim); font-size:13px; font-variant-numeric:tabular-nums; }
+  .side { font-size:12px; font-weight:700; padding:3px 9px; border-radius:7px; background:rgba(76,195,138,.16); color:var(--up); } .side.sell { background:rgba(229,103,90,.16); color:var(--down); } .side.wait { background:rgba(232,181,74,.16); color:var(--warn); }
+  .lv3 { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px; margin:12px 0 10px; }
+  .lv3 div { background:#1c2026; border-radius:10px; padding:8px 10px; } .lv3 span { display:block; font-size:12px; color:var(--dim); } .lv3 b { font-size:15px; font-variant-numeric:tabular-nums; }
+  .sig p { margin:0 0 12px; font-size:13px; color:var(--dim); } .sig .row { margin:0; }
+  .none { color:var(--dim); font-size:14px; }
+  .desk { display:grid; gap:14px; grid-template-columns:minmax(0,1fr); }
+  .list { background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:hidden; align-self:start; }
+  .list button { all:unset; box-sizing:border-box; cursor:pointer; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:1px 12px; width:100%; padding:11px 16px; border-top:1px solid var(--line); min-height:56px; }
+  .list button:first-child { border-top:0; } .list button.on { background:#20242b; box-shadow:inset 3px 0 0 var(--gold); } .list button:focus-visible { outline:2px solid var(--gold); outline-offset:-2px; }
+  .list b { font-size:15px; } .list b + b { text-align:right; font-variant-numeric:tabular-nums; } .list span { font-size:12.5px; color:var(--dim); } .list span + span { text-align:right; }
+  .list b small { font-weight:400; color:var(--dim); margin-left:6px; font-size:12.5px; }
+  .markets { display:block; margin:0; min-width:0; } .markets > .card { display:none; padding:16px; } .markets > .card.sel { display:block; }
+  body.focus .markets > .card.big { display:block; }
+  .mhead { align-items:center; } .mhead .sym { letter-spacing:0; } .mstate { font-weight:400; color:var(--dim); margin:2px 0 12px; }
+  .cbar { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; }
+  .tabs2 { margin:0; background:#111418; border-radius:10px; padding:3px; } .tabs2 button { border:0; background:none; border-radius:8px; font-size:13px; padding:4px 14px; min-height:34px; } .tabs2 button.on { background:#262b33; color:var(--text); }
+  .chart, .empty { height:300px; }
+  .mgrid { grid-template-columns:repeat(4, minmax(0,1fr)); }
+  .hist { margin-top:16px; font-size:13px; } .hist h3 { font-size:14px; margin:0 0 4px; }
+  .hist div { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 10px; padding:8px 0; } .hist div span:first-child { color:var(--text); } .hist div span:last-child { margin:0; text-align:right; } .hist small { grid-column:1 / -1; color:var(--dim); font-size:12px; }
+  .ev { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:1px 10px; color:var(--text); } .ev span { font-variant-numeric:tabular-nums; color:var(--dim); font-size:13px; } .ev time { text-align:right; }
+  nav svg { display:none; }
+  @media (min-width:900px) { .desk { grid-template-columns:320px minmax(0,1fr); } .chart, .empty { height:380px; } }
+  @media (max-width:640px) {
+    body { padding-bottom:calc(66px + env(safe-area-inset-bottom)); } header { backdrop-filter:none; background:var(--bg); padding-top:env(safe-area-inset-top); }
+    nav { position:fixed; left:0; right:0; bottom:0; z-index:15; margin:0; gap:0; background:#121519; border-top:1px solid var(--line); padding:4px 6px calc(4px + env(safe-area-inset-bottom)); }
+    nav a, nav a.on { flex:1; background:none; display:grid; justify-items:center; gap:2px; font-size:12px !important; padding:7px 0 !important; min-height:50px; } nav a.on { color:var(--gold); }
+    nav svg { display:block; width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+    .mgrid { grid-template-columns:repeat(2, minmax(0,1fr)); } .chart, .empty { height:270px; } h1 { font-size:16px; }
+    .toast { bottom:calc(80px + env(safe-area-inset-bottom)); }
+  }
 </style>
 </head>
 <body>
 <header><div class="bar">
   <img class="logo" src="/logo-160.png" alt="" width="38" height="38"><h1>GOLD CRAWLER</h1>
-  <nav><a href="#live" data-tab="live" class="on">Live</a><a href="#journal" data-tab="journal">Journal</a><a href="#results" data-tab="results">Tests</a><a href="#how" data-tab="how">How</a></nav>
+  <nav><a href="#live" data-tab="live" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-6 4 4 8-9"/><path d="M15 6h5v5"/></svg>Live</a><a href="#journal" data-tab="journal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18H6z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>Journal</a><a href="#results" data-tab="results"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Tests</a><a href="#how" data-tab="how"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.1"/></svg>How</a></nav>
 </div></header>
 
 <main>
 <section id="live" class="on">
-  <div class="card top">
-    <div class="small dim" id="seen"><span class="dot" id="dot"></span>Connecting…</div>
-    <div class="grid acct">
-      <div class="kv"><span>Mode</span><b id="mode">—</b></div>
-      <div class="kv"><span>Entry</span><b id="entry">—</b></div>
-      <div class="kv"><span>Session (UTC)</span><b id="sess">—</b></div>
-      <div class="kv"><span>Last scan</span><b id="scan">—</b></div>
-    </div>
+  <div class="card" id="sbox">
+    <div class="shead"><div><b id="sess">—</b><p id="snote"></p></div><div id="seen" title="Last time the cloud scanner ran">Connecting…</div></div>
+    <div class="track" id="track"></div>
   </div>
-  <div class="markets" id="markets"></div>
-  <div class="card"><h2>Signal feed</h2><div id="events" class="dim small">Nothing yet.</div></div>
+  <div class="sec"><h2>Active signals</h2><span class="note" id="scount"></span></div>
+  <div class="sigs" id="sigs"><div class="card none">Loading…</div></div>
+  <div class="sec"><h2>Markets</h2><span class="note">Live prices</span></div>
+  <div class="desk"><div class="list" id="list"></div><div class="markets" id="markets"></div></div>
+  <div class="sec"><h2>Recent alerts</h2></div>
+  <div class="card"><div id="events" class="none">Nothing yet.</div><button class="btn" id="evmore" style="margin-top:10px" hidden>Show more</button></div>
 </section>
 
 <section id="journal">
@@ -202,12 +250,13 @@
       <li><b>1D plans the direction.</b> <em class="etag ec">CORE BUY</em> buys only when the last daily close is above its 50-day average.</li>
       <li><b>4H gives the signal.</b> A 4-hour candle closes above the highest high of the 100 candles before it.</li>
       <li><b>15m executes.</b> A buy limit waits at the broken level for 24 hours. Stop 1 ATR below the level, then it trails 1.5 ATR behind the best 4-hour close. The "target" line is a 2R reference only: the tested exit is the trailing stop.</li>
-      <li><b>Two engines, four markets.</b> Gold (XAUUSD), USDJPY, Bitcoin and Ethereum.
+      <li><b>Two engines, five markets.</b> Gold (XAUUSD), EURUSD, USDJPY, Bitcoin and Ethereum. EURUSD uses setup watch only.
         <em class="etag ec">CORE BUY</em> is the tested breakout buy above.
         <em class="etag eb">SETUP WATCH</em><em class="etag es">BUY / SELL</em> are your video setups both ways: the daily trend and 4H swings (or a sweep of yesterday's high/low) set the direction,
         price pulls back into the volume Point of Control plus an untouched FVG or order block, and a strong 15m rejection candle gives the signal.
         Stop goes behind the zone plus 0.25 ATR; target is the next untaken 4H or daily swing level, at least 1:2.5. You choose which ones to take.</li>
-      <li><b>News filter.</b> Gold and USDJPY: no entries 15 minutes either side of high-impact USD (and JPY) news. Crypto ignores news. VWAP and volume are shown for information only.</li>
+      <li><b>News filter.</b> Gold, EURUSD and USDJPY: no entries 15 minutes either side of high-impact USD (and EUR or JPY) news. Crypto ignores news. VWAP and volume are shown for information only.</li>
+      <li><b>Session messages.</b> On trading days Telegram tells you when London opens, when the main window starts and when to stop taking new entries. Signals outside those hours arrive without a sound.</li>
       <li><b>Runs in the cloud.</b> A free scanner checks every 15 minutes, posts setups here and sends them to your Telegram, even with your MacBook off. It places no trades: you decide and trade by hand.</li>
     </ol>
   </div>
@@ -227,8 +276,8 @@ const tabs = () => { const t = (location.hash || '#live').slice(1);
 addEventListener('hashchange', tabs); tabs();
 
 const ago = t => { const s = (Date.now() - new Date(t)) / 1000; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 172800 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
-const SYMS = ['XAUUSD', 'USDJPY', 'BTCUSD', 'ETHUSD'];   // extra markets (SETUP WATCH only) are added when the scanner sends them
-const NAMES = { XAUUSD: 'Gold', USDJPY: 'Dollar / Yen', BTCUSD: 'Bitcoin', ETHUSD: 'Ethereum' };
+const SYMS = ['XAUUSD', 'EURUSD', 'USDJPY', 'BTCUSD', 'ETHUSD'];   // extra markets (SETUP WATCH only) are added when the scanner sends them
+const NAMES = { XAUUSD: 'Gold', EURUSD: 'Euro / Dollar', USDJPY: 'Dollar / Yen', BTCUSD: 'Bitcoin', ETHUSD: 'Ethereum' };
 const LC = window.LightweightCharts, CH = {}, M = {}, VIEW = {};
 const esc = t => String(t).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
 const num = (x, d) => x === undefined || x === null || x === '' ? '—' : Number(x).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -241,8 +290,7 @@ function showHeartbeat() {
   const last = [HB.scanAt, HB.savedAt].filter(Boolean).map(t => new Date(t)).sort((a, b) => b - a)[0];
   if (!last) return;
   const mins = (Date.now() - last) / 60000, ok = mins < 40;
-  $('seen').innerHTML = `<span class="dot" style="background:${ok ? 'var(--up)' : 'var(--down)'}"></span>${ok ? 'Connected' : 'Scanner quiet for ' + ago(last).replace(' ago', '')} · scans every 15 min · live prices every 20 s`;
-  $('scan').textContent = ago(last);
+  $('seen').innerHTML = `<span class="dot" style="background:${ok ? 'var(--up)' : 'var(--down)'}"></span>${ok ? 'Scanned' : 'Late: scanned'} ${ago(last)}`;
 }
 async function heartbeat() {
   try { const j = await get(REPO_RUNS, 8000); const r = (j.workflow_runs || [])[0]; if (r) HB.scanAt = r.updated_at; } catch { }
@@ -251,37 +299,65 @@ async function heartbeat() {
 const STATUS = { waiting: ['Waiting', 'meh'], open: ['Open', 'good'], won: ['Won', 'good'], lost: ['Lost', 'bad'], expired: ['Not filled', 'dim'], replaced: ['Replaced', 'dim'] };
 
 const cardHTML = s => `<div class="card" id="c-${s}">
-  <div class="mhead"><span class="sym">${s}</span><span class="dim small" id="n-${s}">${esc(NAMES[s] || '')}</span><span class="chip" id="t-${s}">—</span><span class="px" id="p-${s}">—</span>
-    <span class="mtools"><button class="ibtn" data-act="info" aria-label="Info for ${s}" title="Info">Info</button><button class="ibtn ebtn" data-act="open" aria-label="Show ${s} full screen" title="Full screen">⤢</button><button class="ibtn xbtn" data-act="close" aria-label="Close" title="Close">✕</button></span></div>
-  <div class="mstate dim" id="s-${s}">Waiting for the first scan…</div>
+  <div class="mhead"><span class="sym">${s}</span><span class="dim small" id="n-${s}">${esc(NAMES[s] || '')}</span><span class="px" id="p-${s}">—</span></div>
+  <div class="mstate" id="s-${s}">Waiting for the first scan…</div>
+  <div class="cbar"><span class="tabs2" id="v-${s}"><button data-v="4h" class="on">4H</button><button data-v="15m">15m</button></span>
+    <span class="mtools"><button class="ibtn" data-act="info">Details</button><button class="ibtn ebtn" data-act="open" aria-label="Show ${s} full screen" title="Full screen">⤢</button><button class="ibtn xbtn" data-act="close" aria-label="Close" title="Close">✕</button></span></div>
   <div class="chart" id="g-${s}"></div>
-  <div class="legend"><span><i style="border-color:#4cc38a"></i>Buy entry</span><span><i style="border-color:#e5675a"></i>Sell entry</span><span><i style="border-color:#ff6b6b;border-top-style:dashed"></i>Stop</span><span><i style="border-color:#2fd38a;border-top-style:dashed"></i>Target</span><span><i style="border-color:#e8b54a;border-top-style:dashed"></i>Core buy limit</span><span><i style="border-color:#8ab4ff;border-top-style:dotted"></i>Watch zone</span><span><i style="border-color:#8b8b8b;border-top-style:dotted"></i>Breakout</span>
-    <span class="tabs2" id="v-${s}"><button data-v="4h" class="on">4H</button><button data-v="15m">15m</button></span></div>
-  <div class="lvl" id="lv-${s}" hidden></div>
-  <div class="mgrid">
-    <div class="kv"><span>Spread / limit</span><b id="sp-${s}">—</b></div>
-    <div class="kv"><span>Session VWAP</span><b id="vw-${s}">—</b></div>
-    <div class="kv"><span>4H volume</span><b id="vo-${s}">—</b></div>
-    <div class="kv"><span>Breakout level</span><b id="bl-${s}">—</b></div>
-    <div class="kv"><span>Last 6 weeks</span><b id="pf-${s}">—</b></div>
-    <div class="kv"><span>News filter</span><b id="nw-${s}">—</b></div>
-  </div>
   <div class="info" id="i-${s}" hidden></div>
+  <div class="mgrid">
+    <div class="kv"><span>Trend</span><b id="t-${s}">—</b></div>
+    <div class="kv"><span>Spread</span><b id="sp-${s}">—</b></div>
+    <div class="kv"><span id="al-${s}">Asia high / low</span><b id="as-${s}">—</b></div>
+    <div class="kv"><span>News</span><b id="nw-${s}">—</b></div>
+  </div>
   <div class="hist" id="h-${s}"></div></div>`;
 document.body.insertAdjacentHTML('beforeend', '<div class="toast" id="toast"></div>');
 function initCard(s) {
   $('v-' + s).onclick = e => { const v = e.target.dataset.v; if (!v) return; VIEW[s] = v;
     [...$('v-' + s).children].forEach(b => b.classList.toggle('on', b.dataset.v === v)); if (CH[s]) CH[s].fitted = false; drawCard(s, M[s]); };
-  $('c-' + s).querySelector('.mhead').onclick = e => {
+  $('c-' + s).querySelector('.cbar').onclick = e => {
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (act === 'info') return showInfo(s);
     if (act === 'close') return closeCard();
-    if (act === 'open' || e.target.closest('.sym, .dim')) return openCard(s);
+    if (act === 'open') return openCard(s);
   };
-  $('lv-' + s).onclick = e => { if (e.target.dataset.copy !== undefined) copyLevels(s); };
 }
 function addCard(s) { if ($('c-' + s)) return; $('markets').insertAdjacentHTML('beforeend', cardHTML(s)); if (!SYMS.includes(s)) SYMS.push(s); initCard(s); }
 $('markets').innerHTML = SYMS.map(cardHTML).join('');
+
+// ---- market list: one chart at a time ----
+let SEL = 'XAUUSD'; try { SEL = localStorage.getItem('gc-market') || SEL; } catch { }
+function statusOf(m) {                                   // short plain words for the list
+  if (!m || !m.available) return ['No data', 'dim'];
+  if (m.watch) return [m.watch.side === 'sell' ? 'Sell open' : 'Buy open', m.watch.side === 'sell' ? 'bad' : 'good'];
+  if (m.position) return ['Buy open', 'good'];
+  if (m.pending) return ['Buy limit waiting', 'meh'];
+  if (m.watchZone) return ['Watching ' + m.watchZone.side + ' zone', ''];
+  return ['No setup', ''];
+}
+const trendWord = m => m?.watchBias ? (m.watchBias === 'up' ? 'Up' : 'Down') : m?.trend === 'UP' ? 'Up' : m?.trend === 'DOWN' ? 'Down' : 'No clear trend';
+function drawList() {
+  if (!SYMS.includes(SEL)) SEL = 'XAUUSD';
+  $('list').innerHTML = SYMS.map(k => { const m = M[k], [t, c] = statusOf(m);
+    return `<button data-s="${k}" class="${k === SEL ? 'on' : ''}" aria-pressed="${k === SEL}"><b>${k}<small>${esc(NAMES[k] || '')}</small></b><b id="lp-${k}">${m?.available ? num(m.price, m.digits) : '—'}</b><span class="${c}">${t}</span><span>${trendWord(m) === 'No clear trend' ? 'No clear trend' : 'Trend ' + trendWord(m).toLowerCase()}</span></button>`; }).join('');
+  SYMS.forEach(k => $('c-' + k)?.classList.toggle('sel', k === SEL));
+}
+function pick(k, scroll) {
+  SEL = k; try { localStorage.setItem('gc-market', k); } catch { }
+  drawList(); if (CH[k]) CH[k].fitted = false; drawCard(k, M[k]); quotes();
+  if (scroll && innerWidth < 900) $('c-' + k).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+}
+$('list').onclick = e => { const b = e.target.closest('[data-s]'); if (b) pick(b.dataset.s, true); };
+$('sigs').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.copy) copyLevels(b.dataset.copy); else pick(b.dataset.s, true); };
+function drawSignals() {
+  const all = SYMS.flatMap(k => levelsFor(k, M[k]).map(x => ({ ...x, k, d: M[k].digits ?? 2 })));
+  $('scount').textContent = all.length ? all.length + (all.length === 1 ? ' signal' : ' signals') : '';
+  $('sigs').innerHTML = all.length ? all.map(x => `<article class="sig"><header><b>${x.k}</b><span class="side ${x.side === 'SELL' ? 'sell' : x.side === 'BUY LIMIT' ? 'wait' : ''}">${x.side === 'BUY LIMIT' ? 'BUY LIMIT' : x.side + ' OPEN'}</span><span class="px">now <span id="np-${x.k}">${num(M[x.k].price, x.d)}</span></span></header>
+    <div class="lv3"><div><span>Entry</span><b>${num(x.entry, x.d)}</b></div><div><span>Stop (SL)</span><b class="bad">${num(x.sl, x.d)}</b></div><div><span>Target (TP)</span><b class="good">${num(x.tp, x.d)}</b></div></div>
+    <p>${esc(x.plain)}</p><div class="row"><button class="btn" data-s="${x.k}">See chart</button><button class="btn" data-copy="${x.k}">Copy levels</button></div></article>`).join('')
+    : '<div class="card none">No signal right now. You get a Telegram message when the scanner finds one.</div>';
+}
 
 // ---- tap a card to see it alone (full screen), Info panel, Share ----
 let BIG = null;
@@ -354,19 +430,12 @@ const tagged = t => esc(t).replace(/^\[(CORE BUY|SETUP WATCH - (BUY|SELL))\]/, (
 function levelsFor(sym, m) {
   const out = [];
   if (m?.watch) { const w = m.watch; out.push({ tag: 'SETUP WATCH · ' + w.side.toUpperCase(), cls: w.side === 'sell' ? 'es' : 'eb', side: w.side.toUpperCase(),
-    entry: w.entry, sl: w.sl, tp: w.tp, rr: w.rr, note: `Target: ${w.tpWhy}. ${w.why[0].toUpperCase() + w.why.slice(1)}; ${w.zone}.`, since: w.since }); }
+    entry: w.entry, sl: w.sl, tp: w.tp, rr: w.rr, plain: `Setup watch, given ${when(w.since)}. ` + (Math.abs(m.price - w.entry) > 0.25 * Math.abs(w.entry - w.sl) ? 'Price has moved away from the entry: too late to join.' : 'Price is still near the entry.'), note: `Target: ${w.tpWhy}. ${w.why[0].toUpperCase() + w.why.slice(1)}; ${w.zone}.`, since: w.since }); }
   if (m?.position) { const p = m.position; out.push({ tag: 'CORE BUY · OPEN', cls: 'ec', side: 'BUY', entry: p.entry, sl: p.sl, tp: p.tp,
-    rr: Math.round(Math.abs(p.tp - p.entry) / Math.abs(p.entry - p.sl) * 10) / 10, note: 'Stop trails 1.5 ATR behind the best 4H close; target is a 2R guide.' }); }
-  else if (m?.pending) { const p = m.pending; out.push({ tag: 'CORE BUY · LIMIT', cls: 'ec', side: 'BUY LIMIT', entry: p.price, sl: p.sl, tp: p.tp, rr: 2,
+    rr: Math.round(Math.abs(p.tp - p.entry) / Math.abs(p.entry - p.sl) * 10) / 10, plain: 'Core buy. The stop moves up as price rises; the target is a guide.', note: 'Stop trails 1.5 ATR behind the best 4H close; target is a 2R guide.' }); }
+  else if (m?.pending) { const p = m.pending; out.push({ tag: 'CORE BUY · LIMIT', cls: 'ec', side: 'BUY LIMIT', entry: p.price, sl: p.sl, tp: p.tp, rr: 2, plain: 'Core buy. Not a buy now: wait for price to drop to the entry. Valid until ' + when(p.until) + '.',
     note: 'Buy limit at the broken level, valid until ' + when(p.until) + '.' }); }
   return out;
-}
-function levelsBox(sym, m, d) {
-  const box = $('lv-' + sym), L = levelsFor(sym, m);
-  box.hidden = !L.length; if (!L.length) return;
-  box.innerHTML = L.map(x => `<div class="lvrow"><div class="lvhead"><em class="etag ${x.cls}">${esc(x.tag)}</em>${x.since ? `<span class="dim small">${when(x.since)}</span>` : ''}</div>
-    <div class="lvgrid"><span>Entry</span><b>${num(x.entry, d)}</b><span>Stop (SL)</span><b class="bad">${num(x.sl, d)}</b><span>Target (TP)</span><b class="good">${num(x.tp, d)}</b><span>Reward : risk</span><b>1 : ${x.rr}</b></div>
-    <p class="note">${esc(x.note)}</p></div>`).join('') + '<button class="btn" data-copy>Copy levels</button>';
 }
 async function copyLevels(sym) {
   const m = M[sym], d = m?.digits ?? 2, txt = levelsFor(sym, m).map(x => `${x.side} ${sym} [${x.tag}]\nEntry ${num(x.entry, d)}\nSL ${num(x.sl, d)}\nTP ${num(x.tp, d)} (1:${x.rr})`).join('\n\n');
@@ -395,19 +464,17 @@ function drawCard(sym, m) {
   }
   if ($('g-' + sym).className === 'empty') $('g-' + sym).outerHTML = `<div class="chart" id="g-${sym}"></div>`;
   const d = m.digits ?? 2;
-  $('t-' + sym).textContent = 'trend ' + (m.trend || '?'); $('t-' + sym).style.color = m.trend === 'UP' ? 'var(--up)' : m.trend === 'DOWN' ? 'var(--down)' : '';
-  $('s-' + sym).textContent = m.state || '—';
-  $('s-' + sym).style.color = /WATCH SELL/.test(m.state) ? 'var(--down)' : /IN A BUY|WATCH BUY/.test(m.state) ? 'var(--up)' : /LIMIT/.test(m.state) ? 'var(--warn)' : '';
-  levelsBox(sym, m, d);
+  $('t-' + sym).textContent = trendWord(m); $('t-' + sym).className = trendWord(m) === 'Up' ? 'good' : trendWord(m) === 'Down' ? 'bad' : 'dim';
+  $('s-' + sym).textContent = m.watchZone && !m.watch ? `Waiting for a ${m.watchZone.side} setup between ${num(m.watchZone.lo, d)} and ${num(m.watchZone.hi, d)}` : statusOf(m)[0] === 'No setup' ? 'No setup right now' : statusOf(m)[0];
   quote(sym, m.bid, m.ask, m.spreadLimit, d);
-  $('vw-' + sym).innerHTML = m.vwap ? `${num(m.vwap, d)} <span class="${m.price >= m.vwap ? 'good' : 'bad'}">${m.price >= m.vwap ? '▲' : '▼'}</span>` : '<span class="dim">no volume</span>';
-  $('vo-' + sym).textContent = m.volRatio ? m.volRatio.toFixed(1) + '× normal' : '—';
-  $('bl-' + sym).textContent = num(m.buyLevel, d);
-  $('pf-' + sym).innerHTML = m.trades ? `<span class="${m.sumR >= 0 ? 'good' : 'bad'}">${m.sumR >= 0 ? '+' : ''}${m.sumR}R</span> <span class="dim small">${m.trades} trades</span>` : '<span class="dim">no trades</span>';
-  $('nw-' + sym).textContent = !m.news ? 'Off (crypto)' : (m.newsText || 'On');
+  const ar = m.levels?.asia; 
+  if (!ar) { $('al-' + sym).textContent = '4H volume'; $('as-' + sym).textContent = m.volRatio ? m.volRatio.toFixed(1) + '× normal' : '—'; }
+  if (ar) $('al-' + sym).textContent = 'Asia high / low', $('as-' + sym).textContent = num(ar[1], d) + ' / ' + num(ar[0], d);
+  $('nw-' + sym).textContent = !m.news ? 'Not used' : /PAUSED/.test(m.newsText) ? 'Paused for news' : /unavailable/.test(m.newsText) ? 'Calendar offline' : (/next: (.*)\)$/.exec(m.newsText || '')?.[1] || 'Clear');
   $('nw-' + sym).style.color = /PAUSED/.test(m.newsText) ? 'var(--down)' : '';
-  $('h-' + sym).innerHTML = (m.history || []).slice(0, 6).map(h => { const [txt, cls] = STATUS[h.status] || [h.status, ''];
-    return `<div><span>${when(h.setup)}</span><span>${engTag(h)} ${h.side === 'sell' ? 'Sell' : 'Buy'} ${num(h.entry, d)} · SL ${num(h.sl, d)}</span><span class="${cls}">${txt}${h.r !== null && h.r !== undefined ? ' ' + (h.r > 0 ? '+' : '') + h.r + 'R' : ''}</span></div>`; }).join('');
+  $('h-' + sym).innerHTML = '<h3>Past signals</h3>' + ((m.history || []).slice(0, 5).map(h => { const [txt, cls] = STATUS[h.status] || [h.status, ''];
+    return `<div><span>${h.side === 'sell' ? 'Sell' : 'Buy'} ${num(h.entry, d)}</span><span class="${cls}">${txt}${h.r !== null && h.r !== undefined ? ' ' + (h.r > 0 ? '+' : '') + h.r + 'R' : ''}</span><small>${when(h.setup)} · SL ${num(h.sl, d)} · ${h.engine === 'watch' ? 'Setup watch' : 'Core buy'}</small></div>`; }).join('') || '<p class="note">None in the last 6 weeks.</p>');
+  if (sym !== SEL && BIG !== sym) return;                 // only the chosen market draws its chart
   const c = chartFor(sym); if (!c) return;
   const v15 = VIEW[sym] === '15m', raw = (v15 ? m.candles15 : m.candles) || [];
   const candles = raw.map(([time, open, high, low, close]) => ({ time, open, high, low, close }));
@@ -429,6 +496,7 @@ function drawCard(sym, m) {
     add(w.sl, '#ff6b6b', S.Dashed, 'SL'); add(w.tp, '#2fd38a', S.Dashed, 'TP 1:' + w.rr); }
   else if (m.watchZone) { const z = m.watchZone, t = z.side === 'sell' ? 'Sell zone' : 'Buy zone';
     add(z.hi, '#8ab4ff', S.Dotted, t); add(z.lo, '#8ab4ff', S.Dotted, t); }
+  if (v15 && m.levels?.asia) { add(m.levels.asia[1], '#b79cff', S.Dotted, 'Asia high'); add(m.levels.asia[0], '#b79cff', S.Dotted, 'Asia low'); }
   if (!m.pending && !m.position && m.buyLevel) add(m.buyLevel, '#8b8b8b', S.Dotted, 'Breakout');
   // shaded reward (green) and risk (red) zones from the signal to now
   const zt = w ? { entry: w.entry, sl: w.sl, tp: w.tp, from: Date.parse(w.since) / 1000 }
@@ -447,8 +515,8 @@ function drawCard(sym, m) {
 function quote(sym, bid, ask, limit, d) {
   if (!(bid > 0)) return;
   const px = (bid + ask) / 2, sp = ask - bid, ok = !(limit > 0) || sp <= limit;
-  $('p-' + sym).textContent = num(px, d);
-  $('sp-' + sym).innerHTML = `<span class="${ok ? 'good' : 'bad'}">${num(sp, d)}</span> <span class="dim">/ ${limit > 0 ? num(limit, d) : '—'}</span>`;
+  ['p-', 'lp-', 'np-'].forEach(i => { const el = $(i + sym); if (el) el.textContent = num(px, d); });
+  $('sp-' + sym).innerHTML = `<span class="${ok ? 'good' : 'bad'}">${num(sp, d)}</span> <span class="dim small">${ok ? 'normal' : 'too wide'}</span>`;
   const c = CH[sym]; if (!c || !c.last) return;
   const now = Math.floor(Date.now() / 1000), t = c.last.time + c.step;
   if (now < t) return;                                    // market closed since the last candle
@@ -470,19 +538,43 @@ async function load() {
     if (!s) $('seen').innerHTML = '<span class="dot"></span>The cloud scanner has not reported yet.';
     else {
       HB.savedAt = j.receivedAt; showHeartbeat();
-      $('mode').textContent = s.mode || '—'; $('sess').textContent = sessionNow();
-      $('entry').textContent = s.entry || '—';
     }
-    $('events').innerHTML = (j.events || []).length ? j.events.slice(0, 40).map(e => `<div class="ev"><time>${when(e.t)}${e.symbol ? ' · ' + esc(e.symbol) : ''}</time>${tagged(e.text)}</div>`).join('') : 'Nothing yet.';
+    EV = (j.events || []).filter(e => e.type !== 'skip'); drawFeed();
     Object.keys(s?.markets || {}).forEach(k => { if (s.markets[k]?.name) NAMES[k] = NAMES[k] || s.markets[k].name; addCard(k); });
-    SYMS.forEach(sym => { M[sym] = s?.markets?.[sym]; try { drawCard(sym, M[sym]); } catch (e) { console.error(e); } });
+    SYMS.forEach(sym => { M[sym] = s?.markets?.[sym]; });
+    drawList(); drawSignals();
+    SYMS.forEach(sym => { try { drawCard(sym, M[sym]); } catch (e) { console.error(e); } });
     quotes();
   } catch (e) { $('seen').innerHTML = '<span class="dot" style="background:var(--down)"></span>Could not reach the server. Retrying…'; setTimeout(load, 15000); }
 }
-function sessionNow() { const d = new Date(), h = d.getUTCHours(), w = d.getUTCDay();
-  return w === 0 || w === 6 ? 'Weekend' : h < 7 ? 'Asia' : h < 12 ? 'London' : h < 16 ? 'London + New York' : h < 21 ? 'New York' : 'Late'; }
+// Session times come from the London and New York clocks, so summer/winter time is automatic. Shown in Kampala time.
+const hourIn = tz => { const p = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+  return +p.find(x => x.type === 'hour').value + p.find(x => x.type === 'minute').value / 60; };
+function drawSession() {
+  const ny = hourIn('America/New_York'), lon = hourIn('Europe/London'), kla = hourIn('Africa/Kampala'), wd = new Date().getUTCDay();
+  const at = (h, now) => ((Math.round((kla + h - now) * 60) % 1440) + 1440) % 1440, hm = t => String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
+  const s = 180, L = at(8, lon), N = at(8, ny), E = at(17, lon), Q = at(15, ny), now = (Math.round(kla * 60) - s + 1440) % 1440;    // the bar starts at 03:00 Kampala
+  const seg = [['Asia', s, L], ['London', L, N], ['Main', N, E], ['NY', E, Q], ['Rest', Q, s + 1440]], closed = wd === 0 || wd === 6;
+  const cur = seg.findIndex(x => now >= x[1] - s && now < x[2] - s);
+  const [title, note] = closed ? ['Weekend', 'Gold and forex are closed. Crypto still trades.'] : [
+    ['Asia session', `London opens at ${hm(L)}. Mark the Asia high and low.`], ['London session', `Main trading window starts at ${hm(N)}.`],
+    ['London + New York', `Main trading window, until ${hm(E)}.`], ['New York session', `Manage open trades. No new entries after ${hm(Q)}.`],
+    ['Outside your trading hours', `London opens at ${hm(L)}.`]][cur];
+  $('sess').textContent = title; $('snote').textContent = note; $('sbox').classList.toggle('closed', closed);
+  $('track').innerHTML = seg.map((x, i) => `<div class="${i === 2 ? 'main' : ''} ${i === cur && !closed ? 'now' : ''}" style="flex:${x[2] - x[1]} 1 0"><i>${x[0]}</i><small>${hm(x[1])}</small></div>`).join('') + `<span class="pin" style="left:${now / 14.4}%"></span>`;
+}
+let EV = [], evAll = false;
+function drawFeed() {
+  const line = e => { const x = e.data || {}, d = M[e.symbol]?.digits ?? (e.symbol === 'USDJPY' ? 3 : e.symbol === 'EURUSD' ? 5 : 2), f = v => num(v, d), k = String(e.type).replace('watch_', ''), side = x.side === 'sell' ? 'Sell' : 'Buy';
+    return k === 'signal' && x.entry ? [e.type === 'signal' ? 'Buy limit' : side + ' signal', `Entry ${f(x.entry)} · SL ${f(x.sl)} · TP ${f(x.tp)}`] : k === 'fill' ? ['Buy active', `Entry ${f(x.entry)} · SL ${f(x.sl)}`]
+      : k === 'trail' ? ['Stop moved up', `New SL ${f(x.sl)}`] : k === 'exit' ? [`${side} closed ${x.r > 0 ? 'in profit' : x.r < 0 ? 'at a loss' : 'at entry'}`, `At ${f(x.exit)} · ${x.r > 0 ? '+' : ''}${x.r}R`] : k === 'expired' ? ['Buy limit cancelled', 'Price did not reach the entry'] : ['Alert', e.text]; };
+  $('events').innerHTML = EV.slice(0, evAll ? 40 : 6).map(e => { const [a, b] = line(e); return `<div class="ev"><b>${esc(e.symbol)} · ${esc(a)}</b><time>${when(e.t)}</time><span>${esc(b)}</span></div>`; }).join('') || 'Nothing yet.';
+  $('evmore').hidden = EV.length <= 6; $('evmore').textContent = evAll ? 'Show fewer' : 'Show more';
+}
+$('evmore').onclick = () => { evAll = !evAll; drawFeed(); };
+drawSession(); drawList();
 load(); heartbeat(); setInterval(load, 300000); setInterval(quotes, 20000); setInterval(heartbeat, 120000);
-setInterval(() => { showHeartbeat(); $('sess').textContent = sessionNow(); }, 30000);
+setInterval(() => { showHeartbeat(); drawSession(); }, 30000);
 
 let RES = [], GROUP = 'all';
 const cls = pf => pf === null || isNaN(pf) ? 'dim' : pf >= 1.3 ? 'good' : pf >= 1 ? 'meh' : 'bad';

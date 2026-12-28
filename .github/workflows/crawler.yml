@@ -1,7 +1,7 @@
 # GOLD CRAWLER cloud scanner: runs every 15 minutes on GitHub's free servers (public repo = free, no card).
 # Secrets (Settings > Secrets and variables > Actions): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, VERCEL_WEBHOOK_URL, WEBHOOK_SECRET
 # Optional variables (same page, Variables tab): CONFIRM_30M = 1 for the 30-minute confirmation entry;
-# EXTRA_MARKETS = e.g. EURUSD,GBPUSD,US100,AAPL to add markets to the SETUP WATCH engine.
+# EXTRA_MARKETS = e.g. GBPUSD,US100,AAPL to add markets to the SETUP WATCH engine.
 name: GOLD CRAWLER scan
 
 on:
@@ -67,7 +67,7 @@ jobs:
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
         run: python cloud/smoke_test.py
 
-      - name: Scan XAUUSD, USDJPY, BTCUSD, ETHUSD
+      - name: Scan XAUUSD, EURUSD, USDJPY, BTCUSD, ETHUSD
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

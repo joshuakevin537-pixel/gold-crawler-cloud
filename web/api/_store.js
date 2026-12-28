@@ -3,7 +3,7 @@
 import { put, get } from '@vercel/blob';
 
 export const PATH = 'gold-crawler/v2.json';
-export const SYMBOLS = ['XAUUSD', 'USDJPY', 'BTCUSD', 'ETHUSD'];
+export const SYMBOLS = ['XAUUSD', 'EURUSD', 'USDJPY', 'BTCUSD', 'ETHUSD'];
 let memo = null, memoAt = 0;                  // warm-function cache: fewer storage reads
 
 export async function readStore(fresh = false) {

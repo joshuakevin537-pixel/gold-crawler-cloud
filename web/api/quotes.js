@@ -1,6 +1,6 @@
-// GET /api/quotes : live bid/ask for the four markets (no storage used; cached 15 s at the edge).
-// Spot gold and USDJPY from Swissquote's public feed, Bitcoin and Ethereum from Binance's public market data.
-const SQ = { XAUUSD: 'XAU/USD', USDJPY: 'USD/JPY' };
+// GET /api/quotes : live bid/ask for the five markets (no storage used; cached 15 s at the edge).
+// Spot gold, EURUSD and USDJPY from Swissquote's public feed, Bitcoin and Ethereum from Binance's public market data.
+const SQ = { XAUUSD: 'XAU/USD', EURUSD: 'EUR/USD', USDJPY: 'USD/JPY' };
 const BN = { BTCUSD: 'BTCUSDT', ETHUSD: 'ETHUSDT' };
 const get = async url => { const r = await fetch(url, { signal: AbortSignal.timeout(6000) }); if (!r.ok) throw new Error(r.status); return r.json(); };
 

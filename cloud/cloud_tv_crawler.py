@@ -20,7 +20,7 @@ Environment:
   VERCEL_WEBHOOK_URL                     e.g. https://gold-crawler-live.vercel.app/api/tv-webhook
   WEBHOOK_SECRET                         same value as on Vercel
   CONFIRM_30M=1                          use the 30-minute confirmation entry
-  EXTRA_MARKETS=EURUSD,GBPUSD,US100,AAPL extra markets for the SETUP WATCH engine (off when empty)
+  EXTRA_MARKETS=GBPUSD,US100,AAPL extra markets for the SETUP WATCH engine (off when empty)
   DRY_RUN=1                              print what would be sent, send nothing
 """
 import json
@@ -51,13 +51,13 @@ STATE_FILE = os.getenv("STATE_FILE", os.path.join(os.path.dirname(os.path.abspat
 
 MARKETS = {
     "XAUUSD": dict(name="Gold", digits=2, news=("USD",), yahoo="GC=F", spot="XAU/USD", fx=True, max_spread=1.0),
+    "EURUSD": dict(name="Euro / Dollar", digits=5, news=("USD", "EUR"), yahoo="EURUSD=X", spot="EUR/USD", fx=True, core=False),
     "USDJPY": dict(name="Dollar / Yen", digits=3, news=("USD", "JPY"), yahoo="JPY=X", spot="USD/JPY", fx=True),
     "BTCUSD": dict(name="Bitcoin", digits=2, news=(), binance="BTCUSDT", yahoo="BTC-USD", fx=False),
     "ETHUSD": dict(name="Ethereum", digits=2, news=(), binance="ETHUSDT", yahoo="ETH-USD", fx=False),
 }
-# Optional extra markets, SETUP WATCH engine only (GitHub repo variable EXTRA_MARKETS, e.g. "EURUSD,GBPUSD,US100,AAPL").
+# Optional extra markets, SETUP WATCH engine only (GitHub repo variable EXTRA_MARKETS, e.g. "GBPUSD,US100,AAPL").
 EXTRA_KNOWN = {
-    "EURUSD": dict(name="Euro / Dollar", digits=5, news=("USD", "EUR"), yahoo="EURUSD=X", spot="EUR/USD", fx=True),
     "GBPUSD": dict(name="Pound / Dollar", digits=5, news=("USD", "GBP"), yahoo="GBPUSD=X", spot="GBP/USD", fx=True),
     "US100": dict(name="Nasdaq 100", digits=2, news=("USD",), yahoo="^NDX", fx=True),
 }
@@ -66,6 +66,8 @@ for _x in [x.strip().upper() for x in os.getenv("EXTRA_MARKETS", "").split(",") 
         MARKETS[_x] = dict(EXTRA_KNOWN.get(_x) or dict(name=_x + " (stock)", digits=2, news=("USD",), yahoo=_x, fx=True), core=False)
 NY = ZoneInfo("America/New_York")
 KLA = ZoneInfo("Africa/Kampala")
+LONDON = ZoneInfo("Europe/London")
+ROUTINE = ("XAUUSD", "EURUSD")      # markets in the daily session messages
 UA = {"User-Agent": "Mozilla/5.0 (GOLD CRAWLER signal scanner)"}
 S = requests.Session()
 S.headers.update(UA)
@@ -601,11 +603,112 @@ def volume_ratio(h4):
     return float(v.iloc[-1] / v.iloc[:20].mean())
 
 
+def session_times(now):
+    """Today's trading times (UTC), from the London and New York clocks, so daylight saving is automatic.
+    Kampala winter: London 11:00-20:00, New York 16:00-01:00, no new entries after 23:00 (all 1 h earlier in summer)."""
+    day = now.tz_convert(KLA).date()
+    at = lambda tz, h: pd.Timestamp(dt.datetime.combine(day, dt.time(h)), tz=tz).tz_convert("UTC")
+    return dict(asia=pd.Timestamp(day, tz="UTC"), london=at(LONDON, 8), ny=at(NY, 8), london_end=at(LONDON, 17),
+                last_entry=at(NY, 15), ny_end=at(NY, 17))
+
+
 def session_name(now):
-    if now.weekday() >= 5:
+    if now.tz_convert(NY).weekday() >= 5 or now.weekday() >= 5:
         return "Weekend"
-    h = now.hour
-    return "Asia" if h < 7 else "London" if h < 12 else "London + New York" if h < 16 else "New York" if h < 21 else "Late"
+    x = session_times(now)
+    if x["london"] <= now < x["london_end"]:
+        return "London + New York" if now >= x["ny"] else "London"
+    if 8 <= now.tz_convert(NY).hour < 17:             # New York runs past midnight in Kampala
+        return "New York"
+    return "Asia" if x["asia"] <= now < x["london"] else "Late"
+
+
+def in_trading_hours(now):
+    """The user's own hours: London open until 'no new entries' (about 11 AM - 11 PM Kampala)."""
+    x = session_times(now)
+    return x["london"] <= now < x["last_entry"]
+
+
+def key_levels(m15, h4, now, price, d):
+    """Asian range, yesterday's range, and the nearest untouched 4H / 1H swing above and below the price."""
+    x = session_times(now)
+    out = {}
+    asia = m15[(m15.index >= x["asia"]) & (m15.index < min(x["london"], now))]
+    if len(asia) >= 8:
+        out["asia"] = [round(float(asia["l"].min()), d), round(float(asia["h"].max()), d)]
+    day = (m15.index.tz_convert(NY).tz_localize(None) - pd.Timedelta(hours=17)).floor("1D")     # day starts 17:00 New York
+    today = (now.tz_convert(NY).tz_localize(None) - pd.Timedelta(hours=17)).floor("1D")
+    prev = [k for k in day.unique() if k < today and (day == k).sum() >= 20]
+    if prev:
+        y = m15[day == prev[-1]]
+        out["yday"] = [round(float(y["l"].min()), d), round(float(y["h"].max()), d)]
+    h1 = m15.resample("1h").agg({"h": "max", "l": "min"}).dropna()
+    for name, df in (("h4", h4.iloc[-180:]), ("h1", h1.iloc[-120:])):
+        h, l = df["h"].values, df["l"].values
+        ph, pl = pivots(h, l, W_PIV)
+        up = [h[i] for i in np.flatnonzero(ph) if h[i] > price and h[i + 1:].max() <= h[i]]
+        dn = [l[i] for i in np.flatnonzero(pl) if l[i] < price and l[i + 1:].min() >= l[i]]
+        out[name] = [round(float(max(dn)), d) if dn else None, round(float(min(up)), d) if up else None]
+    return out
+
+
+def session_reminders(now, markets, news, done):
+    """The daily routine as (key, text) messages: London open, main window, wrap-up. Each once a day, trading days only."""
+    x = session_times(now)
+    if now.tz_convert(KLA).weekday() >= 5:
+        return []
+    H, M = pd.Timedelta(hours=1), pd.Timedelta(minutes=1)
+    k = lambda t: t.tz_convert(KLA).strftime("%H:%M")
+    # London waits 10 minutes: the free gold candles arrive about 10 minutes late, and the Asian range must be complete
+    due = [n for n, a, b in (("london", x["london"] + 10 * M, x["ny"] - H), ("main", x["ny"], x["ny"] + 2 * H),
+                             ("wrap", x["london_end"], x["last_entry"])) if a <= now < b]
+    day = now.tz_convert(KLA).strftime("%Y-%m-%d")
+    out = []
+    for name in due:
+        key = f"{day}:{name}"
+        # quotes stand still on holidays: then stay silent
+        live = {s: m for s, m in markets.items() if s in ROUTINE and m.get("available") and m.get("quoteAge", 10 ** 9) < 1800}
+        if key in done or not live:
+            continue
+        if name == "wrap":
+            out.append((key, f"🌙 <b>MAIN SESSION IS OVER</b>\n\nManage your open trades only.\n"
+                             f"No new entries after {k(x['last_entry'])}."))
+            continue
+        lines = []
+        for sym, m in live.items():
+            d, lv = m["digits"], m.get("levels") or {}
+            f = lambda v: f"<code>{v:.{d}f}</code>" if v is not None else "none near"
+            lines.append(f"<b>{sym}</b> now {f(m['price'])}")
+            if lv.get("asia"):
+                lo, hi = lv["asia"]
+                lines.append(f"Asia high {f(hi)}\nAsia low {f(lo)}")
+                if name == "main":
+                    lines.append("Price is " + ("ABOVE the Asia high" if m["price"] > hi else "BELOW the Asia low" if m["price"] < lo
+                                                else "still inside the Asia range"))
+            if name == "london":
+                if lv.get("yday"):
+                    lines.append(f"Previous day high {f(lv['yday'][1])}\nPrevious day low {f(lv['yday'][0])}")
+                for n, lab in (("h4", "4H"), ("h1", "1H")):
+                    if lv.get(n):
+                        lines.append(f"{lab} level above {f(lv[n][1])}\n{lab} level below {f(lv[n][0])}")
+            lines.append("")
+        cur = {c for s in live for c in MARKETS[s]["news"]}
+        today = [n for n in (news or []) if n[1] in cur and now - 15 * M <= n[0] < x["ny_end"]]
+        if news is None:
+            lines.append("⚠️ News calendar not available. Check it yourself.")
+        elif today:
+            lines.append("⚠️ Big news today:\n" + "\n".join(f"{k(w)} {c} {html_escape(t)}" for w, c, t in today[:6]))
+            lines.append("Wait for the first 15m candle after the news to close.")
+        else:
+            lines.append("No big news left today.")
+        if name == "london":
+            head = f"🇬🇧 <b>LONDON IS OPEN</b> ({k(x['london'])} - {k(x['london_end'])})\n\nMark these levels on your chart:"
+            tail = f"Main trading window: {k(x['ny'])} - {k(x['london_end'])}. Wait for your setups."
+        else:
+            head = f"🔥 <b>MAIN TRADING WINDOW</b> ({k(x['ny'])} - {k(x['london_end'])})\n\nLondon and New York are both open."
+            tail = "Wait for your setup. No setup, no trade."
+        out.append((key, head + "\n\n" + "\n".join(lines) + "\n\n" + tail))
+    return out
 
 
 # ---------------------------------------------------------------- outputs
@@ -613,7 +716,7 @@ def kla(t):
     return pd.Timestamp(t).tz_convert(KLA).strftime("%a %d %b %H:%M")
 
 
-def telegram_card(e, m):
+def telegram_card(e, m, now=None):
     """Short signal-channel style: BUY/SELL, ENTRY, SL, TPs. The small last line says which engine it came from."""
     cfg = MARKETS[e["symbol"]]
     d = cfg["digits"]
@@ -627,6 +730,11 @@ def telegram_card(e, m):
     paused = f"⚠️ News: {html_escape(m['newsText'])}\n" if m and str(m.get("newsText") or "").startswith("PAUSED") else ""
 
     if t in ("signal", "watch_signal"):
+        now = now if now is not None else pd.Timestamp.now(tz="UTC")
+        if in_trading_hours(now):
+            hours = "🔥 London + New York: busiest hours\n" if session_name(now) == "London + New York" else ""
+        else:
+            hours = "🌙 Outside your trading hours. It is fine to skip this one.\n"
         s = -1 if side == "SELL" else 1
         entry, sl, tp = x["entry"], x["sl"], x["tp"]
         risk = abs(entry - sl)
@@ -645,7 +753,7 @@ def telegram_card(e, m):
                 f"✅ ENTRY: <code>{f(entry)}</code>\n"
                 f"❌ STOP LOSS (SL): <code>{f(sl)}</code>\n"
                 + "".join(f"🎯 TAKE PROFIT (TP{i}): <code>{f(v)}</code>\n" for i, v in enumerate(tps, 1))
-                + f"\n{note}{paused}{risk_line}\n{foot}")
+                + f"\n{note}{paused}{hours}{risk_line}\n{foot}")
     if t == "fill":
         return (f"🔵 <b>{sym} BUY IS ACTIVE</b>\n\nPrice reached the entry.\n"
                 f"✅ ENTRY: <code>{f(x['entry'])}</code>\n❌ STOP LOSS (SL): <code>{f(x['sl'])}</code>\n\n{paused}{foot}")
@@ -661,13 +769,14 @@ def telegram_card(e, m):
     return f"<b>{sym}</b>\n{html_escape(e['text'])}\n{foot}"
 
 
-def send_telegram(text):
+def send_telegram(text, silent=False):
     tok, chat = os.getenv("TELEGRAM_BOT_TOKEN", "").strip(), os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not tok or not chat:
         return False
     try:
         r = S.post(f"https://api.telegram.org/bot{tok}/sendMessage",
-                   json=dict(chat_id=chat, text=text, parse_mode="HTML", disable_web_page_preview=True), timeout=15)
+                   json=dict(chat_id=chat, text=text, parse_mode="HTML", disable_web_page_preview=True,
+                             disable_notification=silent), timeout=15)
         if r.status_code != 200:
             log("Telegram refused:", r.status_code, r.text[:200])
         return r.status_code == 200
@@ -919,12 +1028,15 @@ def run_once(force_snapshot=False):
                        since=wp["setup"].isoformat(), why=wp["why"], tpWhy=wp["tpWhy"], zone=wp["zone"]) if wp else None,
             watchZone=dict(side="sell" if wz["side"] < 0 else "buy", lo=round(wz["lo"], d), hi=round(wz["hi"], d),
                            poc=round(wz["poc"], d), kind=wz["kind"]) if wz else None,
+            levels=key_levels(live["m15"], live["h4"], now, price, d) if cfg["fx"] else None,
             watchBias="up" if wl["bias"] > 0 else "down" if wl["bias"] < 0 else None, core=cfg.get("core", True),
             candles=[[int(t.timestamp()), round(r.o, d), round(r.h, d), round(r.l, d), round(r.c, d)] for t, r in h4c.iterrows()],
             candles15=[[int(t.timestamp()), round(r.o, d), round(r.h, d), round(r.l, d), round(r.c, d)] for t, r in m15c.iterrows()],
             deals=markers)
         for e in events:
-            e["fresh"] = pd.Timestamp(e["t"]) >= now - pd.Timedelta(hours=ALERT_HOURS)
+            # a buy limit that is still waiting is still useful, however late the scan runs
+            waiting = e["type"] == "signal" and p is not None and pd.Timestamp(e["t"]) == p["setup"]
+            e["fresh"] = waiting or pd.Timestamp(e["t"]) >= now - pd.Timedelta(hours=ALERT_HOURS)
             e["notify"] = e["fresh"] and e["type"] in ("signal", "fill", "trail", "exit", "expired", "watch_signal", "watch_exit")
         all_events += events
         log(f"{sym}: {price:.{d}f}  {state_txt}  ({len(history)} core + {len(whist)} watch setups in {len(live['m15']) // 96} days, {source})")
@@ -942,7 +1054,9 @@ def run_once(force_snapshot=False):
     if DRY_RUN:
         log("DRY RUN: would send", len(payload["events"]), "events,", "snapshot" if snap_due else "no snapshot")
         for e in fresh:
-            print("\n" + telegram_card(e, markets.get(e["symbol"])))
+            print("\n" + telegram_card(e, markets.get(e["symbol"]), now))
+        for _, text in session_reminders(now, markets, news, state.get("routine", [])):
+            print("\n" + text)
         return dict(events=all_events, snapshot=snapshot)
 
     reply = None
@@ -957,12 +1071,20 @@ def run_once(force_snapshot=False):
     for e in to_send:
         if e["key"] in sent:
             continue
-        if send_telegram(telegram_card(e, markets.get(e["symbol"]))) or not os.getenv("TELEGRAM_BOT_TOKEN"):
+        quiet = e["type"] in ("signal", "watch_signal") and not in_trading_hours(now)      # night signals arrive without a sound
+        if send_telegram(telegram_card(e, markets.get(e["symbol"]), now), silent=quiet) or not os.getenv("TELEGRAM_BOT_TOKEN"):
             sent.add(e["key"])
         log("ALERT", e["symbol"], e["type"], e["text"])
     for e in fresh:                                           # never alert an event twice, even if Telegram is off
         sent.add(e["key"])
     state["sent"] = sorted(sent)[-500:]
+    try:
+        for key, text in session_reminders(now, markets, news, state.get("routine", [])):
+            if send_telegram(text):
+                state["routine"] = (state.get("routine", []) + [key])[-12:]
+                log("ROUTINE", key)
+    except Exception as e:                           # reminders must never stop the scanner
+        log("session reminder failed:", type(e).__name__, e)
     if os.getenv("HEALTH_CHECK", "1") == "1":
         try:
             report_health(health_check(markets, snap_due or bool(fresh), reply, snap_due and reply is not None, now), state, now)
