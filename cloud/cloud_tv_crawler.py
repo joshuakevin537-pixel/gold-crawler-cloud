@@ -614,67 +614,51 @@ def kla(t):
 
 
 def telegram_card(e, m):
-    """Calm, friend-to-friend alerts. [CORE BUY] = the tested engine, [SETUP WATCH] = the two-way video setups."""
+    """Short signal-channel style: BUY/SELL, ENTRY, SL, TPs. The small last line says which engine it came from."""
     cfg = MARKETS[e["symbol"]]
     d = cfg["digits"]
     x = e["data"]
-    f = lambda v: f"{v:,.{d}f}"
-    who = f"{cfg['name']} ({e['symbol']})"
-    tele = ""
-    if m:
-        bits = []
-        if m.get("vwap"):
-            bits.append(f"VWAP {f(m['vwap'])} ({'price above' if m['price'] >= m['vwap'] else 'price below'})")
-        if m.get("volRatio"):
-            bits.append(f"4H volume {m['volRatio']:.1f}x normal")
-        if m.get("news"):
-            bits.append("news " + (m.get("newsText") or "on"))
-        tele = ("\n<i>" + " · ".join(bits) + "</i>") if bits else ""
-    when = kla(e["t"]) + " Kampala"
-    t = e["type"]
-    if t == "watch_signal":
-        sell = x["side"] == "sell"
-        risk = abs(x["entry"] - x["sl"])
-        return (f"<b>[SETUP WATCH · {'SELL' if sell else 'BUY'}]</b> {'🔴' if sell else '🟢'} {who}\n\n"
-                f"Hey, {cfg['name'].lower() if e['symbol'] == 'XAUUSD' else e['symbol']} just printed one of your setups. "
-                f"{x['why'][0].upper() + x['why'][1:]}, and the 15m candle rejected at the {x['zone']}.\n\n"
-                f"<code>{'SELL' if sell else 'BUY'} {e['symbol']}\n"
-                f"Entry  {f(x['entry'])}\n"
-                f"Stop   {f(x['sl'])}\n"
-                f"Target {f(x['tp'])}</code>\n"
-                f"Risk {f(risk)} · reward 1:{x['rr']} · target = {x['tpWhy']}\n\n"
-                f"Your call as always. If price has already run far from the entry, it's fine to let this one go.{tele}\n"
-                f"<i>{when}</i>")
-    if t == "watch_exit":
-        sell = x["side"] == "sell"
-        r = x.get("r", 0)
-        msg = (f"The {x['side']} reached its target at {f(x['exit'])}: <b>{r:+.2f}R</b>. Nice one if you were in."
-               if r > 0 else f"The {x['side']} got stopped at {f(x['exit'])} ({r:+.2f}R). Part of the game; the next one will come.")
-        return f"<b>[SETUP WATCH · {'SELL' if sell else 'BUY'}]</b> {who}\n{msg}\n<i>{when}</i>"
-    if t == "signal":
-        risk = x["entry"] - x["sl"]
-        return (f"<b>[CORE BUY]</b> 🟡 {who}\n\n"
-                f"Hey, a core buy just lined up. The 4H candle closed at {f(x['close4'])}, above the 100-candle high, "
-                f"and the daily trend is up. I've put a buy limit back at the broken level:\n\n"
-                f"<code>BUY LIMIT {e['symbol']}\n"
-                f"Entry  {f(x['entry'])}\n"
-                f"Stop   {f(x['sl'])}\n"
-                f"Target {f(x['tp'])}</code>\n"
-                f"Risk {f(risk)} · the target is a 2R guide; the plan is to trail the stop.\n"
-                f"Valid until {kla(x['expires'])} Kampala. No rush, it only fills if price comes back.{tele}")
+    f = lambda v: f"{v:.{d}f}"                        # no thousands commas: numbers get typed into MT5
+    sym, t = e["symbol"], e["type"]
+    watch = t.startswith("watch_")
+    side = x.get("side", "buy").upper()
+    foot = f"<i>{'Setup watch' if watch else 'Core buy'} · {kla(e['t'])} Kampala</i>"
+    risk_line = "Use proper risk management"
+    paused = f"⚠️ News: {html_escape(m['newsText'])}\n" if m and str(m.get("newsText") or "").startswith("PAUSED") else ""
+
+    if t in ("signal", "watch_signal"):
+        s = -1 if side == "SELL" else 1
+        entry, sl, tp = x["entry"], x["sl"], x["tp"]
+        risk = abs(entry - sl)
+        rr = abs(tp - entry) / risk
+        tps = [entry + s * risk * k for k in (1, 2) if k < rr - 0.25] + [tp]   # 1x and 2x the risk, then the real target
+        price = (m or {}).get("price")
+        if t == "signal":
+            order, note = "BUY LIMIT", (f"⏳ Not a buy now. Place a Buy Limit and wait for price to drop to {f(entry)}.\n"
+                                        f"Delete it if not filled by {kla(x['expires'])}.\n"
+                                        f"Have an older {sym} buy limit still waiting? Delete that one.\n")
+        elif price and abs(price - entry) > 0.25 * risk:       # alert arrived late: never say NOW at a stale price
+            order, note = side, f"⚠️ Price has moved to {f(price)}. Skip it if that is far from the entry.\n"
+        else:
+            order, note = f"{side} NOW", ""
+        return (f"{'🔴' if s < 0 else '🟢'} <b>{sym} {order}</b>\n\n"
+                f"✅ ENTRY: <code>{f(entry)}</code>\n"
+                f"❌ STOP LOSS (SL): <code>{f(sl)}</code>\n"
+                + "".join(f"🎯 TAKE PROFIT (TP{i}): <code>{f(v)}</code>\n" for i, v in enumerate(tps, 1))
+                + f"\n{note}{paused}{risk_line}\n{foot}")
     if t == "fill":
-        return (f"<b>[CORE BUY]</b> 🔵 {who}\nYour buy limit filled at {f(x['entry'])}. Stop {f(x['sl'])}; "
-                f"from here it trails behind the 4H closes.{tele}\n<i>{when}</i>")
+        return (f"🔵 <b>{sym} BUY IS ACTIVE</b>\n\nPrice reached the entry.\n"
+                f"✅ ENTRY: <code>{f(x['entry'])}</code>\n❌ STOP LOSS (SL): <code>{f(x['sl'])}</code>\n\n{paused}{foot}")
     if t == "trail":
-        return f"<b>[CORE BUY]</b> ⬆️ {who}\nMoved the stop up to {f(x['sl'])}. Protecting more of the move.\n<i>{when}</i>"
-    if t == "exit":
+        return f"⬆️ <b>{sym} BUY: MOVE YOUR SL</b>\n\n❌ NEW STOP LOSS (SL): <code>{f(x['sl'])}</code>\n\n{foot}"
+    if t in ("exit", "watch_exit"):
         r = x.get("r", 0)
-        msg = (f"Closed at {f(x['exit'])} for <b>{r:+.2f}R</b>. Good trade." if r > 0
-               else f"Stopped at {f(x['exit'])} ({r:+.2f}R). That's the cost of the good ones.")
-        return f"<b>[CORE BUY]</b> {'🟢' if r > 0 else '🔴'} {who}\n{msg}\n<i>{when}</i>"
+        head = ("TP HIT ✅" if watch else "CLOSED IN PROFIT ✅") if r > 0 else "SL HIT ❌" if r < 0 else "CLOSED AT ENTRY"
+        result = f"{'Profit' if r > 0 else 'Loss'}: {abs(r):.1f}x the amount risked\n" if r else ""
+        return f"<b>{sym} {side} {head}</b>\n\nClosed at {f(x['exit'])}\n{result}\n{foot}"
     if t == "expired":
-        return f"<b>[CORE BUY]</b> ⚪ {who}\nThe buy limit didn't fill within 24 hours, so I've cancelled it. Nothing to do.\n<i>{when}</i>"
-    return f"<b>GOLD CRAWLER</b> {who}\n{e['text']}\n<i>{when}</i>"
+        return f"⚪ <b>{sym} BUY LIMIT CANCELLED</b>\n\nPrice did not reach the entry. Delete the order if you placed it.\n\n{foot}"
+    return f"<b>{sym}</b>\n{html_escape(e['text'])}\n{foot}"
 
 
 def send_telegram(text):
@@ -992,7 +976,13 @@ def run_once(force_snapshot=False):
 
 if __name__ == "__main__":
     if "--test-telegram" in sys.argv:
-        ok = send_telegram("<b>GOLD CRAWLER</b>: test message. Your cloud scanner can reach this chat. ✅")
+        t0 = pd.Timestamp.now(tz="UTC")
+        samples = [
+            dict(symbol="XAUUSD", type="watch_signal", t=t0.isoformat(), text="",
+                 data=dict(side="sell", entry=3598.0, sl=3606.0, tp=3576.0)),
+            dict(symbol="USDJPY", type="signal", t=t0.isoformat(), text="",
+                 data=dict(entry=162.289, sl=162.037, tp=162.793, expires=(t0 + pd.Timedelta(hours=24)).isoformat()))]
+        ok = all([send_telegram("🧪 <b>TEST ONLY, DO NOT TRADE THIS</b>\n\n" + telegram_card(e, None)) for e in samples])
         print("Telegram test:", "sent" if ok else "FAILED (check TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)")
         sys.exit(0 if ok else 1)
     run_once(force_snapshot="--snapshot" in sys.argv)
