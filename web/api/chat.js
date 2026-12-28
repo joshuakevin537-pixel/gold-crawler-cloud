@@ -1,0 +1,116 @@
+// /api/chat : the user's own trades and the trading assistant. Everything here needs X-Journal-Key.
+// GET  -> { trades }                       POST { action:'add'|'update'|'close'|'delete', ... } -> { trades }
+// POST { messages:[{role:'user'|'bot', text}] } -> { reply, ai, draft? }
+// The AI is Google Gemini (GEMINI_API_KEY on Vercel, free tier). Without it, answers come from the app's own numbers.
+import { timingSafeEqual, randomUUID } from 'node:crypto';
+import { put, get } from '@vercel/blob';
+import { readStore, readBody } from './_store.js';
+import { liveQuotes } from './quotes.js';
+import { KNOWLEDGE } from './_knowledge.js';
+import { tradeFacts, tradeText, parseTrade, checkTrade, symbolIn, fmt } from '../public/lib/trade.js';
+
+export const config = { maxDuration: 45 };
+const MPATH = 'gold-crawler/my-trades.json';        // its own file, so the scanner's saves can never touch it
+const MODELS = () => [process.env.GEMINI_MODEL, 'gemini-3.8-flash', 'gemini-3.5-flash-lite'].filter(Boolean).slice(0, 2);
+const same = (a, b) => { const x = Buffer.from(String(a || '')), y = Buffer.from(String(b || '')); return x.length > 0 && x.length === y.length && timingSafeEqual(x, y); };
+const n = v => v === '' || v === null || v === undefined ? null : Number(String(v).replace(/,/g, ''));
+
+async function readMine() {                          // a storage error must throw: never save over trades we could not read
+  const r = await get(MPATH, { access: 'private', useCache: false });
+  if (!r) return [];
+  if (r.statusCode !== 200) throw new Error('storage ' + r.statusCode);
+  return JSON.parse(await new Response(r.stream).text()).trades || [];
+}
+const saveMine = trades => put(MPATH, JSON.stringify({ trades }), { access: 'private', allowOverwrite: true, addRandomSuffix: false, contentType: 'application/json' });
+
+function change(trades, b) {                         // returns an error text, or null after changing the list
+  const now = new Date().toISOString(), t = trades.find(x => x.id === b.id);
+  if (b.action === 'add') {
+    const x = { symbol: String(b.symbol || ''), side: b.side, entry: n(b.entry), sl: n(b.sl), tp: n(b.tp), lots: n(b.lots) };
+    const err = checkTrade(x); if (err) return err;
+    if (trades.length >= 500) return 'Too many trades saved. Delete some old ones';
+    const o = Date.parse(b.opened), opened = o > Date.now() - 60 * 864e5 && o <= Date.now() ? new Date(o).toISOString() : now;
+    trades.unshift({ id: randomUUID(), ...x, sl0: x.sl, opened, slAt: opened, tpAt: opened, status: 'open' });
+    return null;
+  }
+  if (!t) return 'Trade not found';
+  if (b.action === 'delete') { trades.splice(trades.indexOf(t), 1); return null; }
+  if (b.action === 'close') { const e = n(b.exit); if (!(e > 0)) return 'Type the price it closed at'; Object.assign(t, { status: 'closed', exit: e, closed: now }); return null; }
+  if (b.action === 'update') {
+    const x = { ...t, sl: n(b.sl), tp: n(b.tp), lots: n(b.lots) }, err = checkTrade(x, false); if (err) return err;
+    if (x.sl !== t.sl) x.slAt = now; if (x.tp !== t.tp) x.tpAt = now;
+    Object.assign(t, x); return null;
+  }
+  return 'Unknown action';
+}
+
+const kla = t => new Date(t).toLocaleString('en-GB', { timeZone: 'Africa/Kampala', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+function marketText(sym, m, q) {
+  if (!m?.available) return `${sym}: no scan data.`;
+  const f = v => fmt(v, sym), L = [`${sym}: price ${f(q ? (q.bid + q.ask) / 2 : m.price)}.`, `Trend ${m.watchBias || (m.trend === 'UP' ? 'up' : m.trend === 'DOWN' ? 'down' : 'not clear')}.`];
+  if (m.watch) L.push(`Open ${m.watch.side} signal (setup watch) given ${kla(m.watch.since)}: entry ${f(m.watch.entry)}, SL ${f(m.watch.sl)}, TP ${f(m.watch.tp)}.`);
+  else if (m.watchZone) L.push(`Waiting for a ${m.watchZone.side} setup between ${f(m.watchZone.lo)} and ${f(m.watchZone.hi)}.`);
+  if (m.position) L.push(`Core buy open: entry ${f(m.position.entry)}, SL ${f(m.position.sl)}.`);
+  if (m.pending) L.push(`Core buy limit waiting: entry ${f(m.pending.price)}, SL ${f(m.pending.sl)}, TP ${f(m.pending.tp)}, until ${kla(m.pending.until)}.`);
+  if (!m.watch && !m.watchZone && !m.position && !m.pending) L.push('No setup.');
+  const lv = m.levels || {}, pair = (x, a, b) => x && L.push(`${a} ${x[1] === null ? 'none near' : f(x[1])}, ${b} ${x[0] === null ? 'none near' : f(x[0])}.`);
+  pair(lv.asia, 'Asia high', 'Asia low'); pair(lv.yday, 'Previous day high', 'low'); pair(lv.h4, '4H level above', 'below'); pair(lv.h1, '1H level above', 'below');
+  if (m.atr) L.push(`A normal 4H candle moves ${f(m.atr)}.`);
+  if (m.newsText) L.push(`News: ${m.newsText}.`);
+  return L.join(' ');
+}
+
+async function askAI(system, messages) {
+  const key = process.env.GEMINI_API_KEY; if (!key) return null;
+  const contents = messages.map(x => ({ role: x.role === 'bot' ? 'model' : 'user', parts: [{ text: x.text }] }));
+  while (contents.length && contents[0].role === 'model') contents.shift();
+  for (const model of MODELS()) {
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, signal: AbortSignal.timeout(17000),
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: 3000, temperature: 0.4 } }) });
+      if (!r.ok) { console.error('gemini', model, r.status); continue; }        // busy or over the free limit: try the lighter model
+      const j = await r.json(), text = (j.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
+      if (text) return text;
+    } catch (e) { console.error('gemini', model, e.name); }
+  }
+  return null;
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (!['GET', 'POST'].includes(req.method)) { res.setHeader('Allow', 'GET, POST'); return res.status(405).json({ error: 'GET or POST only' }); }
+  if (!process.env.JOURNAL_KEY || !same(req.headers['x-journal-key'], process.env.JOURNAL_KEY)) return res.status(401).json({ error: 'Wrong password' });
+  let b = {}; if (req.method === 'POST') { try { b = await readBody(req); } catch { return res.status(400).json({ error: 'bad json' }); } }
+  let trades; try { trades = await readMine(); } catch (e) { console.error('my trades', e.message); return res.status(503).json({ error: 'Could not open your saved trades. Try again.' }); }
+  if (req.method === 'GET') return res.status(200).json({ trades, ai: !!process.env.GEMINI_API_KEY });
+  if (b.action) {
+    const err = change(trades, b); if (err) return res.status(400).json({ error: err });
+    await saveMine(trades); return res.status(200).json({ trades });
+  }
+
+  const messages = (Array.isArray(b.messages) ? b.messages : []).slice(-12).filter(x => x && typeof x.text === 'string' && x.text.trim())
+    .map(x => ({ role: x.role === 'bot' ? 'bot' : 'user', text: x.text.slice(0, 1500) }));
+  const ask = messages.at(-1); if (!ask || ask.role !== 'user') return res.status(400).json({ error: 'Type a message' });
+  const draft = parseTrade(ask.text);
+  if (draft) return res.status(200).json({ ai: false, draft, reply: draft.sl ? 'Got it. Check these numbers and tap Save, then I can follow the trade with you.' : 'Got it. Add your stop loss and tap Save, then I can follow the trade with you.' });
+
+  const [store, quotes] = await Promise.all([readStore(), liveQuotes().catch(() => ({}))]);
+  const mk = store.snapshot?.markets || {}, open = trades.filter(t => t.status === 'open'), done = trades.filter(t => t.status === 'closed').slice(0, 10);
+  const say = t => tradeText(t, tradeFacts(t, quotes[t.symbol], mk[t.symbol]));
+  const mine = open.length ? open.map(t => `- ${say(t)} Opened ${kla(t.opened)}.${t.lots ? ` ${t.lots} lots.` : ''}`).join('\n') : 'The user has no open trade saved in the app.';
+  const facts = `FACTS (live, ${kla(Date.now())} Kampala)\nThe user's open trades:\n${mine}\n\nRecently closed by the user:\n${done.map(t => '- ' + say(t)).join('\n') || 'none'}\n\n` +
+    `Markets (levels and setups from the last scan, ${store.receivedAt ? kla(store.receivedAt) : 'unknown'}):\n${Object.keys(mk).map(k => '- ' + marketText(k, mk[k], quotes[k])).join('\n')}`;
+  const reply = await askAI(KNOWLEDGE + '\n\n' + facts, messages);
+  if (reply) return res.status(200).json({ ai: true, reply });
+
+  // built-in answer: the app's own numbers
+  const sym = symbolIn(ask.text), about = open.filter(t => !sym || t.symbol === sym), wantsTrade = /\b(trade|position|doing|going|profit|loss|my)\b/i.test(ask.text);
+  const out = [];
+  if (about.length && (wantsTrade || sym)) out.push(...about.map(say));
+  else if (wantsTrade && !sym) out.push('You have no open trade saved. Tell me like this: "sold gold at 3598 sl 3606 tp 3576".');
+  if (sym) out.push(marketText(sym, mk[sym], quotes[sym]));
+  if (/\bnews\b/i.test(ask.text) && !sym) out.push('Big news for gold: ' + (mk.XAUUSD?.newsText || 'calendar not available') + '. Wait for the first 15m candle after news to close.');
+  if (!out.length) out.push('I can tell you how your trade is going, or what a market is doing. Try "how is my trade?" or "what about gold?"');
+  return res.status(200).json({ ai: false, reply: out.join('\n\n') + (process.env.GEMINI_API_KEY ? '\n\n(The AI is busy right now, so this is the short answer.)' : '') });
+}

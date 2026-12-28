@@ -19,12 +19,17 @@ async function binance(sym) {
   throw new Error('binance');
 }
 
-export default async function handler(req, res) {
+export async function liveQuotes() {
   const out = {};
   await Promise.all([
     ...Object.entries(SQ).map(async ([k, p]) => { try { out[k] = await swiss(p); } catch { out[k] = null; } }),
     ...Object.entries(BN).map(async ([k, p]) => { try { out[k] = await binance(p); } catch { out[k] = null; } }),
   ]);
+  return out;
+}
+
+export default async function handler(req, res) {
+  const out = await liveQuotes();
   res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=15, stale-while-revalidate=30');
   return res.status(200).json(out);
 }

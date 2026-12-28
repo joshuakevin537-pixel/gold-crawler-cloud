@@ -154,6 +154,17 @@
   .hist { margin-top:16px; font-size:13px; } .hist h3 { font-size:14px; margin:0 0 4px; }
   .hist div { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 10px; padding:8px 0; } .hist div span:first-child { color:var(--text); } .hist div span:last-child { margin:0; text-align:right; } .hist small { grid-column:1 / -1; color:var(--dim); font-size:12px; }
   .ev { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:1px 10px; color:var(--text); } .ev span { font-variant-numeric:tabular-nums; color:var(--dim); font-size:13px; } .ev time { text-align:right; }
+  .mt header { all:unset; display:flex; align-items:center; gap:8px; flex-wrap:wrap; } .mt header b { font-size:17px; } .mt .big { margin-left:auto; font-size:18px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .mt p { font-size:14px; color:var(--dim); margin:8px 0 12px; } .mt .hit { color:var(--warn); } .mt .row { flex-wrap:wrap; margin:0; }
+  .prog { position:relative; height:6px; border-radius:6px; margin:14px 0 6px; background:linear-gradient(90deg, rgba(229,103,90,.55) var(--e), rgba(76,195,138,.55) var(--e)); }
+  .prog i { position:absolute; top:-4px; width:4px; height:14px; margin-left:-2px; border-radius:3px; background:var(--text); }
+  .ends { display:flex; justify-content:space-between; font-size:12px; color:var(--dim); font-variant-numeric:tabular-nums; }
+  .tform { display:grid; grid-template-columns:1fr 1fr; gap:10px; } .tform label { font-size:12px; color:var(--dim); display:grid; gap:4px; min-width:0; } .tform input, .tform select, #cin { font-size:16px; }
+  select { background:#1c2026; border:1px solid var(--line); color:var(--text); border-radius:10px; padding:9px 12px; font:inherit; width:100%; min-height:44px; } .gold { border-color:var(--gold) !important; color:var(--gold) !important; }
+  .tform .wide { grid-column:1 / -1; } #cmsgs { display:grid; gap:10px; }
+  .msg { max-width:86%; padding:10px 14px; border-radius:16px; font-size:15px; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--card); border:1px solid var(--line); justify-self:start; border-bottom-left-radius:5px; }
+  .msg.me { justify-self:end; background:#2b2716; border-color:#4a4122; border-radius:16px; border-bottom-right-radius:5px; } .msg.wait { color:var(--dim); }
+  #cask { display:flex; gap:6px; flex-wrap:wrap; margin:12px 0; } #cform { position:sticky; bottom:0; display:flex; gap:8px; background:var(--bg); padding:10px 0; } #cform .btn { min-height:44px; flex:none; }
   nav svg { display:none; }
   @media (min-width:900px) { .desk { grid-template-columns:320px minmax(0,1fr); } .chart, .empty { height:380px; } }
   @media (max-width:640px) {
@@ -162,6 +173,7 @@
     nav a, nav a.on { flex:1; background:none; display:grid; justify-items:center; gap:2px; font-size:12px !important; padding:7px 0 !important; min-height:50px; } nav a.on { color:var(--gold); }
     nav svg { display:block; width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
     .mgrid { grid-template-columns:repeat(2, minmax(0,1fr)); } .chart, .empty { height:270px; } h1 { font-size:16px; }
+    #cform { bottom:calc(60px + env(safe-area-inset-bottom)); }
     .toast { bottom:calc(80px + env(safe-area-inset-bottom)); }
   }
 </style>
@@ -169,7 +181,7 @@
 <body>
 <header><div class="bar">
   <img class="logo" src="/logo-160.png" alt="" width="38" height="38"><h1>GOLD CRAWLER</h1>
-  <nav><a href="#live" data-tab="live" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-6 4 4 8-9"/><path d="M15 6h5v5"/></svg>Live</a><a href="#journal" data-tab="journal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18H6z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>Journal</a><a href="#results" data-tab="results"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Tests</a><a href="#how" data-tab="how"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.1"/></svg>How</a></nav>
+  <nav><a href="#live" data-tab="live" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-6 4 4 8-9"/><path d="M15 6h5v5"/></svg>Live</a><a href="#chat" data-tab="chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z"/></svg>Chat</a><a href="#journal" data-tab="journal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18H6z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>Journal</a><a href="#results" data-tab="results"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Tests</a><a href="#how" data-tab="how"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.1"/></svg>How</a></nav>
 </div></header>
 
 <main>
@@ -184,6 +196,26 @@
   <div class="desk"><div class="list" id="list"></div><div class="markets" id="markets"></div></div>
   <div class="sec"><h2>Recent alerts</h2></div>
   <div class="card"><div id="events" class="none">Nothing yet.</div><button class="btn" id="evmore" style="margin-top:10px" hidden>Show more</button></div>
+</section>
+
+<section id="chat">
+  <div class="card" id="clock"><h2>Chat and my trades</h2><p class="note">Your trades are private. Use the same password as the Journal; this phone will remember it.</p>
+    <div class="row"><input id="cpw" type="password" placeholder="Journal password" autocomplete="current-password" aria-label="Journal password"><button class="btn" id="cun">Unlock</button></div><div class="note" id="clockmsg" style="margin-top:6px"></div></div>
+  <div id="copen" hidden>
+    <div class="sec" style="margin-top:4px"><h2>My trades</h2><button class="btn gold" id="tadd">Add trade</button></div>
+    <form class="card tform" id="tform" hidden autocomplete="off">
+      <label>Market<select id="tsym"></select></label><label>Buy or sell<select id="tside"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>
+      <label>Entry price<input id="tentry" inputmode="decimal"></label><label>Stop loss (SL)<input id="tsl" inputmode="decimal"></label>
+      <label>Target (TP), optional<input id="ttp" inputmode="decimal"></label><label>Lot size, optional<input id="tlots" inputmode="decimal" placeholder="0.01"></label>
+      <label class="wide" id="topenl">When you opened it<input id="topen" type="datetime-local"></label>
+      <div class="wide note bad" id="terr" role="alert"></div><div class="wide row" style="margin:0"><button class="btn gold" type="submit">Save trade</button><button class="btn" type="button" id="tcancel">Cancel</button></div>
+    </form>
+    <div class="sigs" id="mine"></div>
+    <div class="sec"><h2>Ask about it</h2><button class="btn" id="cclear">Clear chat</button></div>
+    <div id="cmsgs" aria-live="polite"></div>
+    <div id="cask"><button class="btn">How is my trade going?</button><button class="btn">What is gold doing now?</button><button class="btn">Should I move my SL?</button><button class="btn">Any news today?</button></div>
+    <form id="cform"><input id="cin" maxlength="1500" placeholder="Ask, or type: sold gold at…" aria-label="Your message" autocomplete="off"><button class="btn gold" id="csend">Send</button></form>
+  </div>
 </section>
 
 <section id="journal">
@@ -257,6 +289,7 @@
         Stop goes behind the zone plus 0.25 ATR; target is the next untaken 4H or daily swing level, at least 1:2.5. You choose which ones to take.</li>
       <li><b>News filter.</b> Gold, EURUSD and USDJPY: no entries 15 minutes either side of high-impact USD (and EUR or JPY) news. Crypto ignores news. VWAP and volume are shown for information only.</li>
       <li><b>Session messages.</b> On trading days Telegram tells you when London opens, when the main window starts and when to stop taking new entries. Signals outside those hours arrive without a sound.</li>
+      <li><b>Chat.</b> Save a trade you took, then ask how it is going. Profit and distances are calculated from live prices; the AI only explains them.</li>
       <li><b>Runs in the cloud.</b> A free scanner checks every 15 minutes, posts setups here and sends them to your Telegram, even with your MacBook off. It places no trades: you decide and trade by hand.</li>
     </ol>
   </div>
@@ -525,8 +558,9 @@ function quote(sym, bid, ask, limit, d) {
   c.live = { ...c.live, high: Math.max(c.live.high, px), low: Math.min(c.live.low, px), close: px };
   try { c.series.update(c.live); } catch { }
 }
+let LQ = {}, TL = null;                                             // latest live prices, also used for "My trades"
 async function quotes() {
-  try { const q = await get('/api/quotes', 8000);
+  try { const q = await get('/api/quotes', 8000); LQ = q; drawMine();
     SYMS.forEach(s => { const m = M[s]; if (q[s] && m && m.available) quote(s, q[s].bid, q[s].ask, m.spreadLimit, m.digits); });
   } catch { }
 }
@@ -666,10 +700,10 @@ async function jPost(body) {
 $('jeng').onclick = e => { const v = e.target.dataset.e; if (!v) return; J.eng = v; [...$('jeng').children].forEach(b => b.classList.toggle('on', b.dataset.e === v)); drawJournal(); };
 $('jper').onclick = e => { const p = e.target.dataset.p; if (!p) return; J.per = p; [...$('jper').children].forEach(b => b.classList.toggle('on', b.dataset.p === p)); drawJournal(); };
 $('jun').onclick = async () => { J.key = $('jpw').value.trim(); $('jlockmsg').textContent = 'Checking…';
-  try { await jPost({ check: true }); localStorage.setItem('jkey', J.key); $('jpw').value = ''; $('jlockmsg').textContent = ''; await loadJournal(); }
+  try { await jPost({ check: true }); localStorage.setItem('jkey', J.key); C.trades = null; $('jpw').value = ''; $('jlockmsg').textContent = ''; await loadJournal(); }
   catch (e) { J.key = ''; $('jlockmsg').textContent = e.message === 'wrong password' ? 'Wrong password.' : e.message; } };
 $('jpw').onkeydown = e => { if (e.key === 'Enter') $('jun').click(); };
-$('jlockbtn').onclick = () => { localStorage.removeItem('jkey'); J.key = ''; J.reports = null; drawJournal(); };
+$('jlockbtn').onclick = () => { localStorage.removeItem('jkey'); J.key = ''; J.reports = null; drawJournal(); C.trades = null; showLock(); };
 $('jweek').value = dayStr(monday(new Date()));
 $('jsave').onclick = async () => {
   if (!$('jweek').value) return $('jmsg').textContent = 'Pick the week.';
@@ -693,6 +727,77 @@ $('jcsv1').onclick = () => download('gold-crawler-signals.csv', [['Market', 'Eng
   ...J.trades.map(t => [t.symbol, t.engine === 'watch' ? 'SETUP WATCH' : 'CORE BUY', t.side, t.setup, t.entry, t.sl, t.tp, t.status, t.filled, t.closed, t.exit, t.r])]);
 $('jcsv2').onclick = () => { if (!J.reports) return toast('Unlock your reports first'); download('gold-crawler-weekly-reports.csv', [['Week starting', 'Made ($)', 'Trades taken', 'Notes'], ...J.reports.map(r => [r.week, r.made, r.taken, r.notes])]); };
 loadJournal(); setInterval(loadJournal, 10 * 60 * 1000);
+
+// ---- Chat + my trades (private: journal password). The maths is in /lib/trade.js, shared with the server ----
+const C = { trades: null, edit: null, busy: false, log: [] };
+try { C.log = JSON.parse(localStorage.getItem('gc-chat') || '[]').slice(-40); } catch { }
+import('/lib/trade.js').then(m => { TL = m; drawMine(); }).catch(() => toast('Could not load the trade tools. Refresh the page.'));
+async function api(body, ms = 45000) {
+  const r = await fetch('/api/chat', { method: body ? 'POST' : 'GET', cache: 'no-store', signal: AbortSignal.timeout(ms), headers: { 'content-type': 'application/json', 'X-Journal-Key': J.key }, body: body && JSON.stringify(body) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.error || 'The server did not answer. Try again.'); e.code = r.status; throw e; } return j;
+}
+function showLock() { const on = !!J.key && !!C.trades; $('clock').hidden = on; $('copen').hidden = !on; }
+async function openChat() {
+  if (!J.key) { C.trades = null; return showLock(); }
+  try { C.trades = (await api(null, 12000)).trades; $('clockmsg').textContent = ''; showLock(); drawMine(); drawChat(); }
+  catch (e) { if (e.code === 401) { localStorage.removeItem('jkey'); J.key = ''; C.trades = null; } $('clockmsg').textContent = e.code ? e.message : 'Could not reach the server. Try again.'; showLock(); }
+}
+$('cun').onclick = async () => { J.key = $('cpw').value.trim(); if (!J.key) return; $('clockmsg').textContent = 'Checking…'; await openChat();
+  if (C.trades) { localStorage.setItem('jkey', J.key); $('cpw').value = ''; loadJournal(); } };
+$('cpw').onkeydown = e => { if (e.key === 'Enter') $('cun').click(); };
+const onChat = () => { if (location.hash === '#chat') { if (!J.key || !C.trades) openChat(); else drawMine(); } };
+addEventListener('hashchange', onChat); onChat();
+
+function drawMine() {
+  if (!TL || !C.trades) return;                          // tools or trades not loaded yet
+  const open = C.trades.filter(t => t.status === 'open'), done = C.trades.filter(t => t.status === 'closed').slice(0, 5);
+  $('mine').innerHTML = open.map(t => { const f = TL.tradeFacts(t, LQ[t.symbol], M[t.symbol]), n = v => TL.fmt(v, t.symbol), good = f.r >= 0;
+    const s = t.side === 'sell' ? -1 : 1, span = t.tp ? s * (t.tp - t.sl) : 0, pct = v => Math.max(0, Math.min(100, s * (v - t.sl) / span * 100));
+    const text = TL.tradeText(t, f).split(/: (.*)/s)[1] || '';
+    return `<article class="sig mt"><header><b>${esc(t.symbol)}</b><span class="side ${s < 0 ? 'sell' : ''}">${t.side.toUpperCase()}</span><span class="dim small">${t.lots ? esc(t.lots) + ' lots' : ''}</span><span class="big ${f.ok ? good ? 'good' : 'bad' : 'dim'}">${!f.ok ? '—' : f.money !== null ? (f.money < 0 ? '-' : '+') + '$' + Math.abs(f.money).toFixed(2) : (good ? '+' : '-') + n(Math.abs(f.move))}</span></header>
+      ${span > 0 && f.ok ? `<div class="prog" style="--e:${pct(t.entry)}%"><i style="left:${pct(f.price)}%"></i></div><div class="ends"><span>SL ${n(t.sl)}</span><span>Entry ${n(t.entry)}</span><span>TP ${n(t.tp)}</span></div>` : `<div class="ends" style="margin-top:12px"><span>SL ${n(t.sl)}</span><span>Entry ${n(t.entry)}</span><span>${t.tp ? 'TP ' + n(t.tp) : 'No TP'}</span></div>`}
+      <p class="${f.hit ? 'hit' : ''}">${esc(text.charAt(0).toUpperCase() + text.slice(1))}</p><div class="row"><button class="btn" data-a="edit" data-id="${esc(t.id)}">Change SL / TP</button><button class="btn" data-a="close" data-id="${esc(t.id)}">Close</button><button class="btn" data-a="delete" data-id="${esc(t.id)}">Delete</button></div></article>`; }).join('')
+    + (open.length ? '' : '<div class="card none">No open trade saved. Tap "Add trade", or type it below, for example: sold gold at 3598 sl 3606 tp 3576</div>')
+    + (done.length ? `<div class="card"><h2>Closed</h2>${done.map(t => { const f = TL.tradeFacts(t); return `<div class="ev"><b>${esc(t.symbol)} ${t.side} ${TL.fmt(t.entry, t.symbol)}</b><b class="${f.r >= 0 ? 'good' : 'bad'}">${f.money !== null ? (f.money < 0 ? '-' : '+') + '$' + Math.abs(f.money).toFixed(2) : (f.r >= 0 ? '+' : '') + f.r.toFixed(1) + 'x risk'}</b><span>Closed at ${TL.fmt(t.exit, t.symbol)}, ${when(t.closed)}</span></div>`; }).join('')}</div>` : '');
+}
+async function tradeAct(body) { C.trades = (await api(body, 15000)).trades; drawMine(); }
+const localNow = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+function tradeForm(t, edit) {
+  C.edit = edit ? t.id : null; $('tsym').innerHTML = SYMS.map(k => `<option>${k}</option>`).join('');
+  $('tsym').value = t?.symbol || SEL; $('tside').value = t?.side || 'buy'; $('tentry').value = t?.entry ?? ''; $('tsl').value = t?.sl ?? ''; $('ttp').value = t?.tp ?? ''; $('tlots').value = t?.lots ?? '';
+  ['tsym', 'tside', 'tentry'].forEach(i => $(i).disabled = !!edit); $('topenl').hidden = !!edit; $('topen').value = localNow(); $('terr').textContent = '';
+  $('tform').hidden = false; $('tform').scrollIntoView({ block: 'center' });
+}
+$('tadd').onclick = () => tradeForm(); $('tcancel').onclick = () => $('tform').hidden = true;
+$('tform').onsubmit = async e => { e.preventDefault(); $('terr').textContent = '';
+  const v = i => $(i).value.replace(/,/g, '').trim(), b = { action: C.edit ? 'update' : 'add', id: C.edit, symbol: v('tsym'), side: v('tside'), entry: v('tentry'), sl: v('tsl'), tp: v('ttp'), lots: v('tlots') };
+  if (!C.edit && $('topen').value) b.opened = new Date($('topen').value).toISOString();
+  try { await tradeAct(b); $('tform').hidden = true; toast(C.edit ? 'Trade updated' : 'Trade saved'); } catch (er) { $('terr').textContent = er.message; } };
+$('mine').onclick = async e => { const { a, id } = e.target.dataset; if (!a) return; const t = C.trades.find(x => x.id === id);
+  try {
+    if (a === 'edit') return tradeForm(t, true);
+    if (a === 'delete') { if (confirm(`Delete this ${t.symbol} trade from the app? This does not change MT5.`)) await tradeAct({ action: a, id }); return; }
+    const f = TL.tradeFacts(t, LQ[t.symbol], M[t.symbol]), x = prompt('What price did it close at in MT5? (This only updates the app.)', f.ok ? TL.fmt(f.hit?.what === 'sl' ? t.sl : f.hit?.what === 'tp' ? t.tp : f.price, t.symbol) : '');
+    if (x !== null) await tradeAct({ action: a, id, exit: x });
+  } catch (er) { toast(er.message); } };
+
+function drawChat() {
+  const rich = t => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  $('cmsgs').innerHTML = (C.log.length ? C.log : [{ role: 'bot', text: 'Hi. Ask me about your trade, a market or a signal. Prices are live, and I only use your real numbers.' }])
+    .map(m => `<div class="msg ${m.role === 'user' ? 'me' : ''}">${rich(m.text)}</div>`).join('') + (C.busy ? '<div class="msg wait">Checking the prices…</div>' : '');
+  $('csend').disabled = C.busy;
+}
+async function ask(text) {
+  text = text.trim(); if (!text || C.busy) return;
+  C.log.push({ role: 'user', text }); C.busy = true; drawChat(); $('cmsgs').lastElementChild.scrollIntoView({ block: 'center' });
+  try { const j = await api({ messages: C.log.slice(-12) }); C.log.push({ role: 'bot', text: j.reply }); if (j.draft) tradeForm(j.draft); }
+  catch (e) { C.log.pop(); $('cin').value = text; toast(e.code ? e.message : 'No answer. Check your internet and send again.'); }
+  C.busy = false; C.log = C.log.slice(-40); try { localStorage.setItem('gc-chat', JSON.stringify(C.log)); } catch { }
+  drawChat(); if ($('tform').hidden) $('cmsgs').lastElementChild.scrollIntoView({ block: 'center' });
+}
+$('cform').onsubmit = e => { e.preventDefault(); const t = $('cin').value; $('cin').value = ''; ask(t); };
+$('cask').onclick = e => { if (e.target.tagName === 'BUTTON') ask(e.target.textContent); };
+$('cclear').onclick = () => { C.log = []; localStorage.removeItem('gc-chat'); drawChat(); };
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
