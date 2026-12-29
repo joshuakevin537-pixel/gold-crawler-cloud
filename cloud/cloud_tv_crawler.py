@@ -90,10 +90,13 @@ def cached(key, ttl, fn):
 # ---------------------------------------------------------------- data
 def yahoo(sym, interval, rng):
     last = None
-    for host in ("query2", "query1"):
+    for host, pause in (("query2", 0), ("query1", 0), ("query2", 5), ("query1", 12)):     # Yahoo sometimes refuses GitHub's shared servers for a moment
+        time.sleep(pause)
         try:
             r = S.get(f"https://{host}.finance.yahoo.com/v8/finance/chart/{sym}",
                       params=dict(interval=interval, range=rng), timeout=25)
+            if r.status_code != 200:
+                raise RuntimeError(f"HTTP {r.status_code}")
             j = r.json()["chart"]["result"][0]
             q = j["indicators"]["quote"][0]
             df = pd.DataFrame({"o": q["open"], "h": q["high"], "l": q["low"], "c": q["close"],
@@ -905,10 +908,14 @@ def report_health(problems, state, now):
     h = state.get("health", {})
     if not problems:
         log("HEALTH CHECK: OK")
-        if h.get("broken"):
+        if h.get("broken") and h.get("at"):                      # only when the problem was reported
             send_telegram("✅ <b>GOLD CRAWLER recovered</b>\nAll health checks pass again.\n"
                           f"{now.tz_convert(KLA):%a %d %b %H:%M} Kampala")
         state["health"] = {"broken": False}
+        return
+    if not h.get("broken"):                          # one bad scan is usually a hiccup: warn only if the next one fails too
+        log("HEALTH CHECK: FAILED once (alert if the next scan fails too) -> " + " ; ".join(problems))
+        state["health"] = {"broken": True}
         return
     sig = "|".join(sorted(p.split(":")[0] for p in problems))
     due = sig != h.get("sig") or time.time() - h.get("at", 0) > HEALTH_REPEAT_HOURS * 3600

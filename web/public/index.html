@@ -499,6 +499,7 @@ function drawCard(sym, m) {
   const d = m.digits ?? 2;
   $('t-' + sym).textContent = trendWord(m); $('t-' + sym).className = trendWord(m) === 'Up' ? 'good' : trendWord(m) === 'Down' ? 'bad' : 'dim';
   $('s-' + sym).textContent = m.watchZone && !m.watch ? `Waiting for a ${m.watchZone.side} setup between ${num(m.watchZone.lo, d)} and ${num(m.watchZone.hi, d)}` : statusOf(m)[0] === 'No setup' ? 'No setup right now' : statusOf(m)[0];
+  if (m.staleSince) $('s-' + sym).textContent += ` (chart from ${when(m.staleSince)}, new data is on its way)`;
   quote(sym, m.bid, m.ask, m.spreadLimit, d);
   const ar = m.levels?.asia; 
   if (!ar) { $('al-' + sym).textContent = '4H volume'; $('as-' + sym).textContent = m.volRatio ? m.volRatio.toFixed(1) + '× normal' : '—'; }

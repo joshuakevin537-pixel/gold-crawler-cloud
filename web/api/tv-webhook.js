@@ -51,7 +51,14 @@ export default async function handler(req, res) {
   store.events = (store.events || []).sort((a, b) => String(b.t).localeCompare(String(a.t))).slice(0, 80);
   store.keys = [...seen].slice(-1500);
   const snap = body.snapshot && typeof body.snapshot === 'object' && !Array.isArray(body.snapshot);
-  if (snap) { store.snapshot = body.snapshot; store.receivedAt = new Date().toISOString(); }
+  if (snap) {
+    // one market's price feed failed: keep its last good card (up to 12 hours) instead of showing an empty one
+    const old = store.snapshot?.markets || {}, cur = body.snapshot.markets || {};
+    for (const [k, m] of Object.entries(cur)) {
+      const at = old[k]?.staleSince || store.receivedAt;
+      if (m && !m.available && old[k]?.available && Date.now() - Date.parse(at) < 12 * 36e5) cur[k] = { ...old[k], staleSince: at };
+    }
+    store.snapshot = body.snapshot; store.receivedAt = new Date().toISOString(); }
   if (fresh.length || snap) await writeStore(store);
   if (snap) { try { const j = await readJournal(); if (mergeTrades(j, body.snapshot)) await writeJournal(j); } catch { /* journal must never break the webhook */ } }
   if (fromTv && fresh.length) await telegram(`GOLD CRAWLER (TradingView alert)\n${events[0].text}`);
