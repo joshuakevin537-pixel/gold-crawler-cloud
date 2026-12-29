@@ -592,7 +592,7 @@ def setup_watch(sym, cfg, d1, h4, m15, now, news):
 
 
 # ---------------------------------------------------------------- engine 3: DAY TRADE and ZONE TRADE (15M entries, the user's own methods)
-DAY_ALERTS = [x.strip().upper() for x in os.getenv("DAY_ALERTS", "XAUUSD").split(",") if x.strip()]   # Telegram; the app shows all markets
+DAY_ALERTS = [x.strip().upper() for x in (os.getenv("DAY_ALERTS") or ",".join(MARKETS)).split(",") if x.strip()]   # Telegram: all markets (user, 29 Dec 2026)
 DAY_FRESH_MIN = 45          # a day-trade alert older than this is useless
 DAY_NAMES = {1: "buy", -1: "sell"}
 
@@ -883,7 +883,14 @@ def day_card(e, m, now=None):
     x, sym, t = e["data"], e["symbol"], e["type"]; d = MARKETS[sym]["digits"]; sell = x["side"] == "sell"; side = x["side"].upper(); sd = x.get("engine") == "sd"
     f = lambda v: f"<code>{v:.{d}f}</code>"; foot = f"<i>{'Zone trade' if sd else 'Day trade'} · {x['tf']} · {kla(e['t'])} Kampala</i>"
     zone = f"{x['tf']} {'supply' if sell else 'demand'} zone {f(x['near'])} to {f(x['far'])}" if sd else ""
-    night = "🌙 Night trade: this method lost at night in past tests. Go smaller or skip.\n" if x.get("night") else ""
+    if sym == "XAUUSD":
+        night = "🌙 Night trade: this method lost at night in past tests. Go smaller or skip.\n" if x.get("night") else ""
+    elif sym == "USDJPY" and sd:
+        night = "ℹ️ This method only broke even on USDJPY in past tests. Go smaller.\n"
+    elif sym in ("EURUSD", "USDJPY", "BTCUSD", "ETHUSD"):
+        night = f"⚠️ This method lost on {sym} in past tests. Go smaller or skip.\n"
+    else:
+        night = f"ℹ️ This method is not tested on {sym}.\n"
     if t == "day_ready":
         return (f"👀 <b>{sym} GET READY TO {side}</b>\n\nPrice is {'in the ' + zone if sd else 'at the ' + x['tf'] + ' POC: ' + f(x['poc'])}\n"
                 f"Wait for a 15M candle to close {'BELOW' if sell else 'ABOVE'} {f(x['near']) if sd else 'it'}.\n\n"

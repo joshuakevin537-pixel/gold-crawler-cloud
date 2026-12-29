@@ -36,7 +36,7 @@ const list = rules => 'Rules:\n' + rules.map(([ok, t]) => `${ok === true ? '✅'
 const biasLine = m => m.bias ? `Bias: 4H ${m.bias.h4}, 1H ${m.bias.h1}, 15M ${m.bias.m15}` : 'Bias: not scanned yet';
 const zoneLine = (z, f) => `Zone: ${z.tf} ${z.zone || (z.side === 'sell' ? 'supply' : 'demand')} (${z.form}), near edge ${f(z.near)}, far edge ${f(z.far)}. ` +
   (z.ok === false ? 'Weak: against the 4H or 1H direction.' : 'Strong: fresh, price left it fast and broke the last ' + (z.side === 'sell' ? 'low' : 'high') + ', 4H agrees.');
-const pairNote = sym => ['EURUSD', 'USDJPY'].includes(sym) ? '\n\nNote: this method lost on this pair in past daytime tests. Go small or only watch.' : '';
+const pairNote = sym => sym === 'USDJPY' ? '\n\nNote: this method only broke even on USDJPY in past tests. Go smaller.' : ['EURUSD', 'BTCUSD', 'ETHUSD'].includes(sym) ? `\n\nNote: this method lost on ${sym} in past tests. Go smaller or skip.` : '';
 const say = (word, sym, parts) => `**${word}** · ${sym}\n\n` + parts.filter(Boolean).join('\n\n');
 
 export function verdict(sym, m, q, ctx) {
@@ -56,7 +56,7 @@ export function verdict(sym, m, q, ctx) {
       rules.push([lot.ok, 'Lots: ' + lot.text]);
       const bad = stop(), word = bad.length ? 'NO TRADE' : !good || lot.ask ? 'WAIT' : 'TRADE';
       return say(word, sym, [bad.length ? `Broken rule: ${bad.map(b => b[1]).join('. ')}.` : '', biasLine(m), x.engine === 'sd' ? zoneLine(x, f) : `Zone: ${x.tf} POC ${f(x.poc)} with a fair value gap.`,
-        plan(x.side, x.entry, x.sl, x.tp1, x.tp, ''), lot.ok ? `Lot size: ${lot.text}.` : '', x.night ? '🌙 Night trade: this method lost at night in past tests. Go smaller or skip.' : '', list(rules),
+        plan(x.side, x.entry, x.sl, x.tp1, x.tp, ''), lot.ok ? `Lot size: ${lot.text}.` : '', x.night && sym === 'XAUUSD' ? '🌙 Night trade: this method lost at night in past tests. Go smaller or skip.' : '', list(rules),
         'Next: ' + (bad.length ? 'leave this one.' : !good ? `enter only at ${f(best)} or ${s === 1 ? 'lower' : 'higher'}. Do not chase.` : lot.ask ? 'tell me your balance and I will finish the check.' : 'at TP1 close half and move the SL to your entry. Never move the SL further away.')]) + pairNote(sym);
     }
     late = `The last ${x.side} signal (entry ${f(x.entry)}, ${hm(x.setup)}) is too late to join. Never chase.`;
@@ -72,7 +72,7 @@ export function verdict(sym, m, q, ctx) {
   const far = (m.sdZones || []).find(v => v.ok && v.rr >= 2), weak = far || (m.sdZones || [])[0];
   if (poc) rules.unshift([null, poc.touched ? 'No 15M close on the right side of the POC yet' : 'Price has not come back to the POC yet']);
   return say(poc && !bad.length ? 'WAIT' : 'NO TRADE', sym, [bad.length ? `Broken rule: ${bad.map(b => b[1]).join('. ')}.` : '', late, far ? `The nearest good zone is too far away for today (${f(Math.abs(px - far.near))} from the price).` : 'No fresh zone agrees with the 4H and 1H direction right now.', biasLine(m), weak ? zoneLine(weak, f) + (weak.ok && weak.rr < 2 ? ' But the target is under 2R.' : '') : '',
-    poc ? `Your other method (POC): ${poc.tf} ${poc.side} at ${f(poc.poc)}, only after a 15M candle closes ${poc.side === 'sell' ? 'below' : 'above'} it. SL near ${f(poc.sl)}, TP1 near ${f(poc.tp1)}, TP2 near ${f(poc.tp)}.` : '', list(rules), poc && !bad.length ? `Next: ${poc.touched ? '' : `price must come back to ${f(poc.poc)}, then `}a 15M candle must close ${poc.side === 'sell' ? 'below' : 'above'} it.` : 'Next: wait. I check every 15 minutes and new gold signals go to your Telegram.']);
+    poc ? `Your other method (POC): ${poc.tf} ${poc.side} at ${f(poc.poc)}, only after a 15M candle closes ${poc.side === 'sell' ? 'below' : 'above'} it. SL near ${f(poc.sl)}, TP1 near ${f(poc.tp1)}, TP2 near ${f(poc.tp)}.` : '', list(rules), poc && !bad.length ? `Next: ${poc.touched ? '' : `price must come back to ${f(poc.poc)}, then `}a 15M candle must close ${poc.side === 'sell' ? 'below' : 'above'} it.` : 'Next: wait. I check every 15 minutes and new signals go to your Telegram.']);
 }
 
 // The user's own idea: "can I sell gold at 3603, SL 3610, TP 3585?"
