@@ -41,6 +41,7 @@ const say = (word, sym, parts) => `**${word}** · ${sym}\n\n` + parts.filter(Boo
 
 export function verdict(sym, m, q, ctx) {
   if (!m?.available) return say('NO TRADE', sym, ['There is no scan data for this market right now, so I cannot check the rules.']);
+  if (!m.bias) return say('WAIT', sym, ['The new zone check has not run on this market yet. Ask again after the next scan.']);
   const f = v => fmt(v, sym), x = m.day, px = q ? (q.bid + q.ask) / 2 : m.price, rules = filters(sym, m, q, ctx), stop = () => rules.filter(r => r[0] === false);
   const plan = (side, e, sl, tp1, tp2, about) => `${side.toUpperCase()}\nENTRY: ${about}${f(e)}\nSL: ${f(sl)}\nTP1: ${f(tp1)}\nTP2: ${f(tp2)} (${(Math.abs(tp2 - e) / Math.abs(e - sl)).toFixed(1)}R)`;
   const zones = (m.sdZones || []).filter(z => z.ok && z.rr >= 2 && z.close), z = zones.find(v => v.touched) || zones[0], poc = (m.dayZones || [])[0];
@@ -76,7 +77,7 @@ export function verdict(sym, m, q, ctx) {
 
 // The user's own idea: "can I sell gold at 3603, SL 3610, TP 3585?"
 export function planCheck(p, m, q, ctx) {
-  const sym = p.symbol; if (!m?.available) return verdict(sym, m, q, ctx);
+  const sym = p.symbol; if (!m?.available || !m.bias) return verdict(sym, m, q, ctx);
   const f = v => fmt(v, sym), s = p.side === 'sell' ? -1 : 1, want = s === 1 ? 'bullish' : 'bearish', against = s === 1 ? 'bearish' : 'bullish', risk = Math.abs(p.entry - p.sl), rules = [], b = m.bias || {};
   rules.push([b.h4 === want && b.h1 !== against, `4H is ${b.h4 || 'unknown'} and 1H is ${b.h1 || 'unknown'}: ${b.h4 === want && b.h1 !== against ? 'agrees with' : 'does not agree with'} a ${p.side}`]);
   const slack = 0.1 * (m.atr || risk), z = (m.sdZones || []).find(v => v.side === p.side && (p.entry - v.near) * s <= slack && (p.entry - v.far) * s >= 0), kind = s === 1 ? 'demand' : 'supply';
