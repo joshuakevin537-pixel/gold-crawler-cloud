@@ -61,7 +61,20 @@ function marketText(sym, m, q) {
   return L.join(' ');
 }
 
-async function askAI(system, messages) {
+// The AI may miscopy a price (it once turned a TP of 3590 into 3690). Every price in an answer must exist in the
+// facts, the rules or the user's own words (rounding is fine). Returns the first price that does not, or null.
+const numbers = t => [...String(t).replace(/(\d),(?=\d{3}(\D|$))/g, '$1').matchAll(/(\$?)(\d+(?:\.\d+)?)/g)].map(x => ({ cash: !!x[1], raw: x[2], v: Number(x[2]), dec: (x[2].split('.')[1] || '').length }));
+export function wrongPrice(answer, known, prices) {
+  const ok = numbers(known).map(x => x.v);
+  for (const x of numbers(answer)) {
+    if (x.cash) continue;
+    const isPrice = Object.entries(prices).some(([sym, p]) => p > 0 && x.v > p * 0.75 && x.v < p * 1.25 && (sym === 'EURUSD' ? x.dec >= 3 : sym === 'USDJPY' ? x.dec >= 1 : true));
+    if (isPrice && !ok.some(v => Math.abs(v - x.v) < 1e-9 || Number(v.toFixed(x.dec)) === x.v || Math.floor(v * 10 ** x.dec) / 10 ** x.dec === x.v)) return x.raw;
+  }
+  return null;
+}
+
+async function askAI(system, messages, prices) {
   const key = process.env.GEMINI_API_KEY; if (!key) return null;
   const contents = messages.map(x => ({ role: x.role === 'bot' ? 'model' : 'user', parts: [{ text: x.text }] }));
   while (contents.length && contents[0].role === 'model') contents.shift();
@@ -69,10 +82,12 @@ async function askAI(system, messages) {
     const lite = /lite/.test(model), r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, signal: AbortSignal.any([stop, AbortSignal.timeout(25000)]),
       body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents,
-        generationConfig: { maxOutputTokens: 3000, temperature: 0.4, ...(lite ? {} : { thinkingConfig: { thinkingLevel: 'low' } }) } }) });
+        generationConfig: { maxOutputTokens: 3000, temperature: 0.2, ...(lite ? {} : { thinkingConfig: { thinkingLevel: 'low' } }) } }) });
     if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
     const j = await r.json(), text = (j.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
     if (!text) throw new Error('empty answer');
+    const bad = wrongPrice(text, system + '\n' + messages.filter(x => x.role === 'user').map(x => x.text).join('\n'), prices);
+    if (bad) throw new Error('answer dropped: unknown price ' + bad);
     return { text, model };
   };
   // Ask the fast model first (3.8-flash took 7-20+ s on the free tier, Dec 2026). If it fails, or is quiet for 7 seconds, ask the second one too: the first good answer wins.
@@ -104,10 +119,11 @@ export default async function handler(req, res) {
   const [store, quotes] = await Promise.all([readStore(), liveQuotes().catch(() => ({}))]);
   const mk = store.snapshot?.markets || {}, open = trades.filter(t => t.status === 'open'), done = trades.filter(t => t.status === 'closed').slice(0, 10);
   const say = t => tradeText(t, tradeFacts(t, quotes[t.symbol], mk[t.symbol]));
-  const mine = open.length ? open.map(t => `- ${say(t)} Opened ${kla(t.opened)}.${t.lots ? ` ${t.lots} lots.` : ''}`).join('\n') : 'The user has no open trade saved in the app.';
+  const marks = t => { const s = t.side === 'sell' ? -1 : 1, k = Math.abs(t.entry - (t.sl0 ?? t.sl)); return `Price at 1 times the risk: ${fmt(t.entry + s * k, t.symbol)}; at 2 times: ${fmt(t.entry + s * 2 * k, t.symbol)}.`; };
+  const mine = open.length ? open.map(t => `- ${say(t)} Opened ${kla(t.opened)}. ${marks(t)}${t.lots ? ` ${t.lots} lots.` : ''}`).join('\n') : 'The user has no open trade saved in the app.';
   const facts = `FACTS (live, ${kla(Date.now())} Kampala)\nThe user's open trades:\n${mine}\n\nRecently closed by the user:\n${done.map(t => '- ' + say(t)).join('\n') || 'none'}\n\n` +
     `Markets (levels and setups from the last scan, ${store.receivedAt ? kla(store.receivedAt) : 'unknown'}):\n${Object.keys(mk).map(k => '- ' + marketText(k, mk[k], quotes[k])).join('\n')}`;
-  const reply = await askAI(KNOWLEDGE + '\n\n' + facts, messages);
+  const reply = await askAI(KNOWLEDGE + '\n\n' + facts, messages, Object.fromEntries(Object.keys(mk).map(k => [k, quotes[k]?.bid || mk[k].price])));
   if (reply) return res.status(200).json({ ai: true, reply: reply.text, model: reply.model });
 
   // built-in answer: the app's own numbers
@@ -118,5 +134,5 @@ export default async function handler(req, res) {
   if (sym) out.push(marketText(sym, mk[sym], quotes[sym]));
   if (/\bnews\b/i.test(ask.text) && !sym) out.push('Big news for gold: ' + (mk.XAUUSD?.newsText || 'calendar not available') + '. Wait for the first 15m candle after news to close.');
   if (!out.length) out.push('I can tell you how your trade is going, or what a market is doing. Try "how is my trade?" or "what about gold?"');
-  return res.status(200).json({ ai: false, reply: out.join('\n\n') + (process.env.GEMINI_API_KEY ? '\n\n(The AI is busy right now, so this is the short answer.)' : '') });
+  return res.status(200).json({ ai: false, reply: out.join('\n\n') + (process.env.GEMINI_API_KEY ? '\n\n(The AI could not give a checked answer right now, so these are the plain numbers.)' : '') });
 }
