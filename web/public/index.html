@@ -178,6 +178,7 @@
     #cform { bottom:calc(60px + env(safe-area-inset-bottom)); }
     .toast { bottom:calc(80px + env(safe-area-inset-bottom)); }
   }
+  #seen { text-align:right; } .pulse { animation:pulse 2s infinite; } @keyframes pulse { 50% { opacity:.35; } } @media (prefers-reduced-motion:reduce) { .pulse { animation:none; } }
 </style>
 </head>
 <body>
@@ -189,7 +190,7 @@
 <main>
 <section id="live" class="on">
   <div class="card" id="sbox">
-    <div class="shead"><div><b id="sess">—</b><p id="snote"></p></div><div id="seen" title="Last time the cloud scanner ran">Connecting…</div></div>
+    <div class="shead"><div><b id="sess">—</b><p id="snote"></p></div><div id="seen" title="Live prices, and the last time the cloud scanner ran">Connecting…</div></div>
     <div class="track" id="track"></div>
   </div>
   <div class="sec"><h2>Active signals</h2><span class="note" id="scount"></span></div>
@@ -304,7 +305,7 @@
   </div>
 </section>
 </main>
-<footer>GOLD CRAWLER · cloud scan every 15 minutes · prices refresh every 20 seconds · not financial advice</footer>
+<footer>GOLD CRAWLER · cloud scan every 15 minutes · live prices · not financial advice</footer>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -323,15 +324,16 @@ const when = t => new Date(t).toLocaleString(undefined, { weekday: 'short', day:
 const get = (url, ms = 12000) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ms);
   return fetch(url, { cache: 'no-store', signal: c.signal }).then(r => { clearTimeout(t); if (!r.ok) throw new Error(r.status); return r.json(); }); };
 const HB = { scanAt: null, savedAt: null };   // heartbeat: last scanner run (GitHub) and last data saved here
-const REPO_RUNS = 'https://api.github.com/repos/joshuakevin537-pixel/gold-crawler-cloud/actions/workflows/crawler.yml/runs?per_page=1&status=success';
+const LIVE = { at: 0, tick: 0 };               // at: when a price last arrived here; tick: the market's own time of the newest gold/forex price
 function showHeartbeat() {
-  const last = [HB.scanAt, HB.savedAt].filter(Boolean).map(t => new Date(t)).sort((a, b) => b - a)[0];
-  if (!last) return;
-  const mins = (Date.now() - last) / 60000, ok = mins < 40;
-  $('seen').innerHTML = `<span class="dot" style="background:${ok ? 'var(--up)' : 'var(--down)'}"></span>${ok ? 'Scanned' : 'Late: scanned'} ${ago(last)}`;
+  const last = [HB.scanAt, HB.savedAt].filter(Boolean).map(t => new Date(t)).sort((a, b) => b - a)[0], mins = last ? (Date.now() - last) / 60000 : null;
+  const secs = (Date.now() - LIVE.at) / 1000, on = LIVE.at && secs < 20, shut = on && LIVE.tick && Date.now() / 1000 - LIVE.tick > 900;
+  const late = mins !== null && mins > (HB.scanAt ? 45 : 75);              // without the scanner's own time we only know when data was last saved
+  $('seen').innerHTML = `<span class="dot ${on ? 'pulse' : ''}" style="background:${on ? 'var(--up)' : 'var(--down)'}"></span>${on ? shut ? 'Live · gold and forex closed' : 'Live prices' : LIVE.at ? 'Reconnecting…' : 'Connecting…'}` +
+    (last ? `<br><span class="small ${late ? 'bad' : 'dim'}">${HB.scanAt ? late ? 'Late: s' : 'S' : late ? 'Late: s' : 'S'}${HB.scanAt ? 'canned' : 'ignals saved'} ${ago(last)}</span>` : '');
 }
 async function heartbeat() {
-  try { const j = await get(REPO_RUNS, 8000); const r = (j.workflow_runs || [])[0]; if (r) HB.scanAt = r.updated_at; } catch { }
+  try { const j = await get('/api/beat', 8000); if (j.scanAt) HB.scanAt = j.scanAt; } catch { }
   showHeartbeat();
 }
 const STATUS = { waiting: ['Waiting', 'meh'], open: ['Open', 'good'], won: ['Won', 'good'], lost: ['Lost', 'bad'], expired: ['Not filled', 'dim'], replaced: ['Replaced', 'dim'] };
@@ -388,7 +390,7 @@ function drawList() {
 }
 function pick(k, scroll) {
   SEL = k; try { localStorage.setItem('gc-market', k); } catch { }
-  drawList(); if (CH[k]) CH[k].fitted = false; drawCard(k, M[k]); quotes();
+  drawList(); if (CH[k]) CH[k].fitted = false; drawCard(k, M[k]); quotes(); candles();
   if (scroll && innerWidth < 900) $('c-' + k).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
 }
 $('list').onclick = e => { const b = e.target.closest('[data-s]'); if (b) pick(b.dataset.s, true); };
@@ -396,7 +398,7 @@ $('sigs').onclick = e => { const b = e.target.closest('button'); if (!b) return;
 function drawSignals() {
   const all = SYMS.flatMap(k => levelsFor(k, M[k]).map(x => ({ ...x, k, d: M[k].digits ?? 2 })));
   $('scount').textContent = all.length ? all.length + (all.length === 1 ? ' signal' : ' signals') : '';
-  $('sigs').innerHTML = all.length ? all.map(x => `<article class="sig"><header><b>${x.k}</b><span class="side ${x.side === 'SELL' ? 'sell' : x.side === 'BUY LIMIT' ? 'wait' : ''}">${x.side === 'BUY LIMIT' ? 'BUY LIMIT' : x.side + ' OPEN'}</span><span class="px">now <span id="np-${x.k}">${num(M[x.k].price, x.d)}</span></span></header>
+  $('sigs').innerHTML = all.length ? all.map(x => `<article class="sig"><header><b>${x.k}</b><span class="side ${x.side === 'SELL' ? 'sell' : x.side === 'BUY LIMIT' ? 'wait' : ''}">${x.side === 'BUY LIMIT' ? 'BUY LIMIT' : x.side + ' OPEN'}</span><span class="px">now <span data-np="${x.k}">${num(M[x.k].price, x.d)}</span></span></header>
     <div class="lv3 ${x.tp1 ? 'four' : ''}"><div><span>Entry</span><b>${num(x.entry, x.d)}</b></div><div><span>Stop (SL)</span><b class="bad">${num(x.sl, x.d)}</b></div>${x.tp1 ? `<div><span>TP1</span><b class="good">${num(x.tp1, x.d)}</b></div>` : ''}<div><span>${x.tp1 ? 'TP2' : 'Target (TP)'}</span><b class="good">${num(x.tp, x.d)}</b></div></div>
     <p>${esc(x.plain)}</p><div class="row"><button class="btn" data-s="${x.k}">See chart</button><button class="btn" data-copy="${x.k}">Copy levels</button></div></article>`).join('')
     : '<div class="card none">No signal right now. You get a Telegram message when the scanner finds one.</div>';
@@ -408,7 +410,7 @@ function openCard(sym) {
   if (BIG === sym) return;
   if (BIG) closeCard(true);
   BIG = sym; document.body.classList.add('focus'); $('c-' + sym).classList.add('big');
-  showInfo(sym, true); $('c-' + sym).scrollTop = 0;
+  showInfo(sym, true); $('c-' + sym).scrollTop = 0; candles();
   if (CH[sym]) { CH[sym].fitted = false; CH[sym].wide = true; drawCard(sym, M[sym]); }
   if (history.state?.card !== sym) history.pushState({ card: sym }, '', location.hash || '#live');
 }
@@ -525,9 +527,10 @@ function drawCard(sym, m) {
     return `<div><span>${h.side === 'sell' ? 'Sell' : 'Buy'} ${num(h.entry, d)}</span><span class="${cls}">${txt}${h.r !== null && h.r !== undefined ? ' ' + (h.r > 0 ? '+' : '') + h.r + 'R' : ''}</span><small>${when(h.setup)} · SL ${num(h.sl, d)} · ${h.engine === 'sd' ? 'Zone trade' : h.engine === 'day' ? 'Day trade' : h.engine === 'watch' ? 'Setup watch' : 'Core buy'}</small></div>`; }).join('') || '<p class="note">None in the last 6 weeks.</p>');
   if (sym !== SEL && BIG !== sym) return;                 // only the chosen market draws its chart
   const c = chartFor(sym); if (!c) return;
-  const v15 = VIEW[sym] === '15m', raw = (v15 ? m.candles15 : m.candles) || [];
+  const v15 = VIEW[sym] === '15m', raw = barsFor(sym, m, v15);
   const candles = raw.map(([time, open, high, low, close]) => ({ time, open, high, low, close }));
-  c.step = v15 ? 900 : 14400; c.last = candles.length ? { ...candles[candles.length - 1] } : null; c.d = d;
+  c.step = v15 ? 900 : 14400; c.d = d;
+  const end = candles.at(-1), forming = end && end.time + c.step > Date.now() / 1000; c.live = forming ? { ...end } : null; c.last = forming ? candles.at(-2) || null : end ? { ...end } : null;
   c.series.applyOptions({ priceFormat: { type: 'price', precision: d, minMove: Math.pow(10, -d) } });
   c.series.setData(candles);
   const barAt = t => { let b = null; for (const k of candles) { if (k.time <= t) b = k.time; else break; } return b; };
@@ -567,23 +570,70 @@ function drawCard(sym, m) {
 function quote(sym, bid, ask, limit, d) {
   if (!(bid > 0)) return;
   const px = (bid + ask) / 2, sp = ask - bid, ok = !(limit > 0) || sp <= limit;
-  ['p-', 'lp-', 'np-'].forEach(i => { const el = $(i + sym); if (el) el.textContent = num(px, d); });
+  Object.assign(M[sym], { price: px, bid, ask });
+  [$('p-' + sym), $('lp-' + sym), ...document.querySelectorAll(`[data-np="${sym}"]`)].forEach(el => { if (el) el.textContent = num(px, d); });
   $('sp-' + sym).innerHTML = `<span class="${ok ? 'good' : 'bad'}">${num(sp, d)}</span> <span class="dim small">${ok ? 'normal' : 'too wide'}</span>`;
+  const b = tick(sym, px); if (!b) return;                // market closed: no new candle
   const c = CH[sym]; if (!c || !c.last) return;
-  const now = Math.floor(Date.now() / 1000), t = c.last.time + c.step;
-  if (now < t) return;                                    // market closed since the last candle
+  const t = c.last.time + c.step, now = Math.floor(Date.now() / 1000); if (now < t) return;
   const open = Math.floor((now - t) / c.step) * c.step + t;
   if (!c.live || c.live.time !== open) c.live = { time: open, open: px, high: px, low: px, close: px };
   c.live = { ...c.live, high: Math.max(c.live.high, px), low: Math.min(c.live.low, px), close: px };
   try { c.series.update(c.live); } catch { }
 }
-let LQ = {}, TL = null;                                             // latest live prices, also used for "My trades"
-async function quotes() {
-  try { const q = await get('/api/quotes', 8000); LQ = q; drawMine();
-    SYMS.forEach(s => { const m = M[s]; if (q[s] && m && m.available) quote(s, q[s].bid, q[s].ask, m.spreadLimit, m.digits); });
-  } catch { }
+// ---- fresh candles: 15M from /api/candles every 20 s, 4H built from them, and the newest prices drawn on top ----
+const FRESH = {}, TICKS = {}, TICKAT = {};                // FRESH[sym] = 15M candles from the feed; TICKS[sym] = 15M candles made from live prices here
+const FX = ['XAUUSD', 'EURUSD', 'USDJPY'];
+function tick(sym, px) {
+  const now = Math.floor(Date.now() / 1000); if (FX.includes(sym) && !(now - TICKAT[sym] < 900)) return null;
+  const t = now - now % 900, list = TICKS[sym] ||= []; let b = list.at(-1);
+  if (!b || b[0] !== t) { list.push(b = [t, px, px, px, px]); if (list.length > 12) list.shift(); }
+  b[2] = Math.max(b[2], px); b[3] = Math.min(b[3], px); b[4] = px; return b;
 }
-
+function barsFor(sym, m, v15) {
+  const saved = m.candles15 || [], f = FRESH[sym] || [], from = f.length ? f[0][0] : Infinity;
+  const c15 = [...saved.filter(b => b[0] < from), ...f].map(b => [...b]);
+  for (const t of TICKS[sym] || []) { const e = c15.at(-1); if (!e || t[0] > e[0]) c15.push([...t]); else if (t[0] === e[0]) { e[2] = Math.max(e[2], t[2]); e[3] = Math.min(e[3], t[3]); e[4] = t[4]; } }
+  if (v15) return c15;
+  const h4 = (m.candles || []).map(b => [...b]), next = h4.length ? h4.at(-1)[0] + 14400 : null; if (next === null) return h4;
+  for (const [t, o, h, l, c] of c15) { if (t < next) continue; const at = next + Math.floor((t - next) / 14400) * 14400, e = h4.at(-1);
+    if (e[0] === at) { e[2] = Math.max(e[2], h); e[3] = Math.min(e[3], l); e[4] = c; } else h4.push([at, o, h, l, c]); }
+  return h4;
+}
+const seen = () => document.visibilityState === 'visible';
+async function candles(sym = BIG || SEL) {
+  if (!seen()) return;
+  try { const j = await get('/api/candles?s=' + sym, 15000); if (!j.c?.length) return; FRESH[sym] = j.c; if (M[sym]?.available) drawCard(sym, M[sym]); } catch { }   // on failure the live price keeps the last candle moving
+}
+let LQ = {}, TL = null, mineAt = 0, asking = false;                  // latest live prices, also used for "My trades"
+function gotPrice(s, x) {
+  LQ[s] = x; LIVE.at = Date.now(); if (FX.includes(s)) { TICKAT[s] = x.t; LIVE.tick = Math.max(LIVE.tick, x.t); }
+  const m = M[s]; if (m && m.available) quote(s, x.bid, x.ask, m.spreadLimit, m.digits);
+  if (Date.now() - mineAt > 1500) { mineAt = Date.now(); drawMine(); }
+}
+async function quotes() {
+  if (asking || !seen()) return; asking = true;
+  try { const streaming = WS.at && Date.now() - WS.at < 15000, q = await get('/api/quotes' + (streaming ? '?fx=1' : ''), 8000); Object.entries(q).forEach(([k, x]) => { if (x && SYMS.includes(k)) gotPrice(k, x); }); } catch { }
+  asking = false; showHeartbeat();
+}
+const others = () => SYMS.filter(k => k !== (BIG || SEL)).forEach(k => candles(k));      // so switching market shows a full chart at once
+// Bitcoin and Ethereum stream straight from Binance. If that is blocked, /api/quotes covers them too.
+const WS = { s: null, at: 0, wait: 2000 };
+function stream() {
+  if (WS.s || !seen()) return;
+  try { const w = WS.s = new WebSocket('wss://data-stream.binance.vision/stream?streams=btcusdt@bookTicker/ethusdt@bookTicker'), last = {};
+    w.onmessage = e => { const x = JSON.parse(e.data).data, k = { BTCUSDT: 'BTCUSD', ETHUSDT: 'ETHUSD' }[x?.s]; if (!k) return; WS.at = Date.now(); WS.wait = 2000;
+      if (WS.at - (last[k] || 0) < 500) return; last[k] = WS.at; gotPrice(k, { bid: +x.b, ask: +x.a, t: Math.round(WS.at / 1000) }); };
+    w.onclose = () => { if (WS.s === w) WS.s = null; WS.at = 0; setTimeout(stream, WS.wait); WS.wait = Math.min(WS.wait * 2, 60000); };
+  } catch { WS.s = null; }
+}
+// Back from the background (phones pause pages): refresh everything at once.
+let awayAt = 0;
+function wake() {
+  if (!seen()) { awayAt = Date.now(); if (WS.s) { const w = WS.s; WS.s = null; w.onclose = null; w.close(); WS.at = 0; } return; }
+  asking = false; quotes(); stream(); candles(); heartbeat(); if (Date.now() - awayAt > 20000) { load(); others(); } navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => { });
+}
+document.addEventListener('visibilitychange', wake); addEventListener('online', wake); addEventListener('pageshow', e => { if (e.persisted) wake(); });
 async function load() {
   try {
     const j = await get('/api/status');
@@ -597,8 +647,8 @@ async function load() {
     SYMS.forEach(sym => { M[sym] = s?.markets?.[sym]; });
     drawList(); drawSignals();
     SYMS.forEach(sym => { try { drawCard(sym, M[sym]); } catch (e) { console.error(e); } });
-    quotes();
-  } catch (e) { $('seen').innerHTML = '<span class="dot" style="background:var(--down)"></span>Could not reach the server. Retrying…'; setTimeout(load, 15000); }
+    quotes(); candles(); if (!others.done) { others.done = true; others(); }
+  } catch (e) { if (!LIVE.at) $('seen').innerHTML = '<span class="dot" style="background:var(--down)"></span>Could not reach the server. Retrying…'; setTimeout(load, 15000); }
 }
 // Session times come from the London and New York clocks, so summer/winter time is automatic. Shown in Kampala time.
 const hourIn = tz => { const p = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
@@ -630,8 +680,9 @@ function drawFeed() {
 }
 $('evmore').onclick = () => { evAll = !evAll; drawFeed(); };
 drawSession(); drawList();
-load(); heartbeat(); setInterval(load, 300000); setInterval(quotes, 20000); setInterval(heartbeat, 120000);
-setInterval(() => { showHeartbeat(); drawSession(); }, 30000);
+load(); heartbeat(); stream(); const every = (f, ms) => setInterval(() => { if (seen()) f(); }, ms);
+every(load, 60000); every(quotes, 3000); every(() => candles(), 20000); every(others, 120000); every(heartbeat, 60000);
+setInterval(() => { showHeartbeat(); drawSession(); }, 10000);
 
 let RES = [], GROUP = 'all';
 const cls = pf => pf === null || isNaN(pf) ? 'dim' : pf >= 1.3 ? 'good' : pf >= 1 ? 'meh' : 'bad';
@@ -824,7 +875,11 @@ $('cask').onclick = e => { if (e.target.tagName === 'BUTTON') ask(e.target.textC
 $('cclear').onclick = () => { C.log = []; localStorage.removeItem('gc-chat'); drawChat(); };
 
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+  const had = !!navigator.serviceWorker.controller; let again = false;
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").then(r => setInterval(() => r.update().catch(() => {}), 15 * 60000)).catch(() => {}));
+  // a new version was published: load it, but never while something is being typed
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (!had || again) return; again = true;
+    const go = () => { const a = document.activeElement; if (!C.busy && !$('cin').value && $('tform').hidden && !/INPUT|SELECT|TEXTAREA/.test(a?.tagName || '')) location.reload(); else setTimeout(go, 5000); }; go(); });
 }
 </script>
 </body>

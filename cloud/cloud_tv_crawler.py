@@ -166,12 +166,72 @@ def crypto_quote(sym):
     raise RuntimeError("no crypto quote")
 
 
+def gold_minutes():
+    """Real-time 1-minute gold from exchanges that trade it around the clock (follows spot within about $0.30 over 10 minutes).
+    Used only to fill the last minutes: Yahoo's gold futures arrive 10 minutes late. Returns (candles, name)."""
+    def bn(host, sym):
+        return lambda: [[int(k[0]) // 1000] + [float(v) for v in k[1:5]] for k in S.get(host, params=dict(symbol=sym, interval="1m", limit=240), timeout=8).json()]
+    ways = (("Binance futures", bn("https://fapi.binance.com/fapi/v1/klines", "XAUUSDT")),
+            ("Bybit", lambda: [[int(k[0]) // 1000] + [float(v) for v in k[1:5]] for k in S.get("https://api.bybit.com/v5/market/kline", params=dict(category="linear", symbol="XAUUSDT", interval="1", limit=240), timeout=8).json()["result"]["list"]]),
+            ("OKX", lambda: [[int(k[0]) // 1000] + [float(v) for v in k[1:5]] for k in S.get("https://www.okx.com/api/v5/market/candles", params=dict(instId="XAU-USDT-SWAP", bar="1m", limit=240), timeout=8).json()["data"]]),
+            ("Binance XAUT", bn("https://data-api.binance.vision/api/v3/klines", "XAUTUSDT")))
+    for name, way in ways:
+        try:
+            df = pd.DataFrame(way(), columns=["t", "o", "h", "l", "c"])
+            df.index = pd.to_datetime(df.pop("t"), unit="s", utc=True)
+            df = df.sort_index()
+            if len(df) >= 60 and time.time() - df.index[-1].timestamp() < 180:
+                return df, name
+        except Exception:
+            pass
+    return None, None
+
+
+def gold_open(idx):
+    """False in the daily break (17:00-18:00 New York) and at the weekend."""
+    t = idx.tz_convert(NY); d, h = t.weekday, t.hour
+    return ~((h == 17) | (d == 5) | ((d == 4) & (h >= 17)) | ((d == 6) & (h < 18)))
+
+
+def gold_live(h1, m15, m1, spot, quote_time, live=None):
+    """Moves futures candles to spot and rebuilds the minutes Yahoo does not have yet. Returns (h1, m15, note)."""
+    q, hr = pd.Timedelta(minutes=15), pd.Timedelta(hours=1); agg = dict(o="first", h="max", l="min", c="last", v="sum")
+    have = m1.index[-1]                                                      # futures are complete up to this minute
+    m15 = m15.groupby(m15.index.floor("15min")).agg(agg)                       # Yahoo adds the newest trade as an extra row
+    h1 = h1.groupby(h1.index.floor("1h")).agg(agg)
+    ref, name = live if live else gold_minutes()
+    fresh = time.time() - quote_time < 180
+    if ref is not None and fresh:
+        both = pd.concat([m1["c"], ref["c"]], axis=1, keys=["f", "r"]).dropna().iloc[-60:]
+        if len(both) >= 15:
+            off = spot - float(ref["c"].iloc[-1]); basis = off + float((both["r"] - both["f"]).median())
+            if abs(basis) < 0.05 * spot:
+                for df in (h1, m15):
+                    df[["o", "h", "l", "c"]] += basis
+                cut = have.floor("15min"); tail = ref[(ref.index >= cut) & gold_open(ref.index)] + off
+                if len(tail):
+                    tail = tail.assign(v=0.0); new = tail.groupby(tail.index.floor("15min")).agg(agg)
+                    new["v"] = float(m15["v"].iloc[-9:-1].median()) if len(m15) > 9 else 0.0
+                    m15 = pd.concat([m15[m15.index < cut], new]).sort_index()
+                    hc = cut.floor("1h"); part = m15[m15.index >= hc]
+                    h1 = pd.concat([h1[h1.index < hc], part.groupby(part.index.floor("1h")).agg(agg)]).sort_index()
+                return h1, m15, f"shifted {basis:+.2f} to spot, last minutes from {name}"
+    # no real-time source: keep only candles Yahoo has in full, so a half-finished candle can never count as closed
+    if fresh:
+        m15 = m15[m15.index + q <= have + pd.Timedelta(minutes=1)]; h1 = h1[h1.index + hr <= have + pd.Timedelta(minutes=1)]
+    basis = spot - float(m1["c"].iloc[-1])
+    if abs(basis) < 0.05 * spot:
+        h1, m15 = h1.copy(), m15.copy()
+        for df in (h1, m15):
+            df[["o", "h", "l", "c"]] += basis
+    return h1, m15, f"shifted {basis:+.2f} to spot, 10 minutes late"
+
+
 def load_market(sym, cfg):
     """Returns (d1, h4, m15, quote, source). Candle index = candle OPEN time in UTC."""
     if cfg["fx"]:
         h1 = cached(sym + "h1", 600, lambda: yahoo(cfg["yahoo"], "1h", "730d"))
         m15 = cached(sym + "m15", 50, lambda: yahoo(cfg["yahoo"], "15m", "60d"))
-        h4, d1 = resample_ny(h1, 4), resample_ny(h1, 24)
         source = "Yahoo " + cfg["yahoo"]
         try:
             if not cfg.get("spot"):
@@ -180,13 +240,11 @@ def load_market(sym, cfg):
         except Exception:
             bid = ask = float(m15["c"].iloc[-1]); qt = m15.index[-1].timestamp()
         if sym == "XAUUSD":
-            # Yahoo only has COMEX gold futures (GC=F), which trade above spot. Shift every candle by
-            # today's gap so the levels match spot XAUUSD (TradingView / your broker) within a few dollars.
-            basis = (bid + ask) / 2 - float(m15["c"].iloc[-1])
-            if abs(basis) < 0.05 * float(m15["c"].iloc[-1]):
-                for df in (d1, h4, m15):
-                    df[["o", "h", "l", "c"]] += basis
-                source += f" shifted {basis:+.2f} to spot"
+            # Yahoo only has COMEX gold futures (GC=F): above spot, and 10 minutes late. See gold_live.
+            m1 = cached(sym + "m1", 50, lambda: yahoo(cfg["yahoo"], "1m", "1d"))
+            h1, m15, note = gold_live(h1, m15, m1, (bid + ask) / 2, qt)
+            source += " " + note
+        h4, d1 = resample_ny(h1, 4), resample_ny(h1, 24)
     else:
         try:
             d1 = cached(sym + "d1", 600, lambda: binance(cfg["binance"], "1d"))
@@ -1203,7 +1261,7 @@ def run_once(force_snapshot=False):
     fresh = [e for e in all_events if e["fresh"] and e["key"] not in sent]
     last_snap = state.get("last_snapshot", 0)
     # fresh charts when they matter, few saves otherwise (the free storage allows about 2,000 a month)
-    gap = 55 * 60 if now.weekday() >= 5 or not in_trading_hours(now) else 13 * 60 if session_name(now) == "London + New York" else 28 * 60
+    gap = 55 * 60 if now.weekday() >= 5 else 28 * 60 if not in_trading_hours(now) else 13 * 60 if session_name(now) == "London + New York" else 28 * 60
     snap_due = force_snapshot or (time.time() - last_snap >= gap if last_snap else now.minute < 15) or bool(fresh)
     snapshot = dict(mode="Signals only: [CORE BUY] + [SETUP WATCH] + [DAY TRADE] + [ZONE TRADE]", session=session_name(now), generatedAt=now.isoformat(),
                     entry="30m confirmation" if CONFIRM_30M else "15m buy limit at the broken level",

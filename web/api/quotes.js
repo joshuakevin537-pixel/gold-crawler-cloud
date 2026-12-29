@@ -1,4 +1,4 @@
-// GET /api/quotes : live bid/ask for the five markets (no storage used; cached 15 s at the edge).
+// GET /api/quotes : live bid/ask for the five markets (no storage used; shared for 2 s at the edge).
 // Spot gold, EURUSD and USDJPY from Swissquote's public feed, Bitcoin and Ethereum from Binance's public market data.
 const SQ = { XAUUSD: 'XAU/USD', EURUSD: 'EUR/USD', USDJPY: 'USD/JPY' };
 const BN = { BTCUSD: 'BTCUSDT', ETHUSD: 'ETHUSDT' };
@@ -19,17 +19,17 @@ async function binance(sym) {
   throw new Error('binance');
 }
 
-export async function liveQuotes() {
-  const out = {};
+export async function liveQuotes(only) {
+  const out = {}, want = ([k]) => !only || only.includes(k);
   await Promise.all([
-    ...Object.entries(SQ).map(async ([k, p]) => { try { out[k] = await swiss(p); } catch { out[k] = null; } }),
-    ...Object.entries(BN).map(async ([k, p]) => { try { out[k] = await binance(p); } catch { out[k] = null; } }),
+    ...Object.entries(SQ).filter(want).map(async ([k, p]) => { try { out[k] = await swiss(p); } catch { out[k] = null; } }),
+    ...Object.entries(BN).filter(want).map(async ([k, p]) => { try { out[k] = await binance(p); } catch { out[k] = null; } }),
   ]);
   return out;
 }
 
 export default async function handler(req, res) {
-  const out = await liveQuotes();
-  res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=15, stale-while-revalidate=30');
+  const out = await liveQuotes(req.query?.fx ? Object.keys(SQ) : null);     // ?fx=1: gold and forex only (the page streams crypto itself)
+  res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=2');
   return res.status(200).json(out);
 }

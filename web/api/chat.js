@@ -6,6 +6,7 @@ import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { put, get } from '@vercel/blob';
 import { readStore, readBody } from './_store.js';
 import { liveQuotes } from './quotes.js';
+import { candles15 } from './_candles.js';
 import { KNOWLEDGE } from './_knowledge.js';
 import { verdict, planCheck, dayLosses } from './_rules.js';
 import { tradeFacts, tradeText, parseTrade, parsePlan, checkTrade, symbolIn, fmt } from '../public/lib/trade.js';
@@ -147,7 +148,9 @@ export default async function handler(req, res) {
   const facts = `FACTS (live, ${kla(Date.now())} Kampala)\nThe user's open trades:\n${mine}\n\nRecently closed by the user:\n${done.map(t => '- ' + say(t)).join('\n') || 'none'}\n\n` +
     `Markets (levels and setups from the last scan, ${store.receivedAt ? kla(store.receivedAt) : 'unknown'}):\n${Object.keys(mk).map(k => '- ' + marketText(k, mk[k], quotes[k])).join('\n')}`;
   // the last 15M candles of the market the chat is about, so "did it close below 3603?" can be answered
-  const topic = [...messages].reverse().map(x => symbolIn(x.text)).find(Boolean) || open[0]?.symbol || 'XAUUSD', c15 = (mk[topic]?.candles15 || []).slice(-12);
+  const topic = [...messages].reverse().map(x => symbolIn(x.text)).find(Boolean) || open[0]?.symbol || 'XAUUSD';
+  const fresh = await Promise.race([candles15(topic).then(x => x.c), new Promise(r => setTimeout(r, 6000))]).catch(() => null);       // straight from the feed; the saved ones can be 30 minutes old
+  const c15 = ((fresh?.length ? fresh : mk[topic]?.candles15) || []).filter(c => c[0] + 900 <= Date.now() / 1000).slice(-12);
   const bars = c15.length ? `\n\nLast closed 15M candles of ${topic} (Kampala open time: open high low close):\n` + c15.map(([t, ...p]) => `${kla(t * 1000).slice(-5)}: ${p.map(v => fmt(v, topic)).join(' ')} ${p[3] < p[0] ? 'bearish' : 'bullish'}`).join('\n') : '';
 
   if (/\btelegram\b/i.test(ask.text) && /\b(send|forward|push|put)\b/i.test(ask.text)) {
