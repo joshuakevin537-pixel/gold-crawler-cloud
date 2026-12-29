@@ -48,7 +48,8 @@ const kla = t => new Date(t).toLocaleString('en-GB', { timeZone: 'Africa/Kampala
 function marketText(sym, m, q) {
   if (!m?.available) return `${sym}: no scan data.`;
   const f = v => fmt(v, sym), L = [`${sym}: price ${f(q ? (q.bid + q.ask) / 2 : m.price)}.`, `Trend ${m.watchBias || (m.trend === 'UP' ? 'up' : m.trend === 'DOWN' ? 'down' : 'not clear')}.`];
-  if (m.watch) L.push(`Open ${m.watch.side} signal (setup watch) given ${kla(m.watch.since)}: entry ${f(m.watch.entry)}, SL ${f(m.watch.sl)}, TP ${f(m.watch.tp)}.`);
+  const px = q ? (q.bid + q.ask) / 2 : m.price;
+  if (m.watch) L.push(`Open ${m.watch.side} signal (setup watch) given ${kla(m.watch.since)}: entry ${f(m.watch.entry)}, SL ${f(m.watch.sl)}, TP ${f(m.watch.tp)}. ${Math.abs(px - m.watch.entry) > 0.25 * Math.abs(m.watch.entry - m.watch.sl) ? `TOO LATE to enter: price has moved ${f(Math.abs(px - m.watch.entry))} away from the entry.` : 'Price is still near the entry.'}`);
   else if (m.watchZone) L.push(`Waiting for a ${m.watchZone.side} setup between ${f(m.watchZone.lo)} and ${f(m.watchZone.hi)}.`);
   if (m.position) L.push(`Core buy open: entry ${f(m.position.entry)}, SL ${f(m.position.sl)}.`);
   if (m.pending) L.push(`Core buy limit waiting: entry ${f(m.pending.price)}, SL ${f(m.pending.sl)}, TP ${f(m.pending.tp)}, until ${kla(m.pending.until)}.`);
@@ -64,17 +65,22 @@ async function askAI(system, messages) {
   const key = process.env.GEMINI_API_KEY; if (!key) return null;
   const contents = messages.map(x => ({ role: x.role === 'bot' ? 'model' : 'user', parts: [{ text: x.text }] }));
   while (contents.length && contents[0].role === 'model') contents.shift();
-  for (const model of MODELS()) {
-    try {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-        method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, signal: AbortSignal.timeout(17000),
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: 3000, temperature: 0.4 } }) });
-      if (!r.ok) { console.error('gemini', model, r.status); continue; }        // busy or over the free limit: try the lighter model
-      const j = await r.json(), text = (j.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
-      if (text) return text;
-    } catch (e) { console.error('gemini', model, e.name); }
-  }
-  return null;
+  const call = async (model, stop) => {
+    const lite = /lite/.test(model), r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, signal: AbortSignal.any([stop, AbortSignal.timeout(25000)]),
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents,
+        generationConfig: { maxOutputTokens: 3000, temperature: 0.4, ...(lite ? {} : { thinkingConfig: { thinkingLevel: 'low' } }) } }) });
+    if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
+    const j = await r.json(), text = (j.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
+    if (!text) throw new Error('empty answer');
+    return { text, model };
+  };
+  // Ask the better model first. If it fails, or is quiet for 7 seconds, ask the lighter one too: the first good answer wins.
+  const [best, light] = MODELS(), stop = new AbortController(), note = m => e => { console.error('gemini', m, e.message); throw e; };
+  const first = call(best, stop.signal).catch(note(best));
+  let timer; const wait = new Promise(r => { timer = setTimeout(r, 7000); });
+  const second = Promise.race([wait, first.then(() => new Promise(() => {}), () => {})]).then(() => call(light, stop.signal).catch(note(light)));
+  try { return await Promise.any([first, second]); } catch { return null; } finally { clearTimeout(timer); stop.abort(); }
 }
 
 export default async function handler(req, res) {
@@ -102,7 +108,7 @@ export default async function handler(req, res) {
   const facts = `FACTS (live, ${kla(Date.now())} Kampala)\nThe user's open trades:\n${mine}\n\nRecently closed by the user:\n${done.map(t => '- ' + say(t)).join('\n') || 'none'}\n\n` +
     `Markets (levels and setups from the last scan, ${store.receivedAt ? kla(store.receivedAt) : 'unknown'}):\n${Object.keys(mk).map(k => '- ' + marketText(k, mk[k], quotes[k])).join('\n')}`;
   const reply = await askAI(KNOWLEDGE + '\n\n' + facts, messages);
-  if (reply) return res.status(200).json({ ai: true, reply });
+  if (reply) return res.status(200).json({ ai: true, reply: reply.text, model: reply.model });
 
   // built-in answer: the app's own numbers
   const sym = symbolIn(ask.text), about = open.filter(t => !sym || t.symbol === sym), wantsTrade = /\b(trade|position|doing|going|profit|loss|my)\b/i.test(ask.text);
