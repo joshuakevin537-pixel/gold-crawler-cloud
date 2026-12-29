@@ -76,6 +76,16 @@ export function parseTrade(text) {
   return entry === null ? null : { symbol, side, entry, sl, tp, lots };
 }
 
+// "Can I sell gold at 3603, SL 3610, TP 3585?" -> a plan to check against the rules (needs side, market, entry and SL).
+export function parsePlan(text) {
+  const t = String(text).replace(/(\d),(?=\d{3}(\D|$))/g, '$1');
+  if (/\b(sold|bought|my trade|already in)\b/i.test(t)) return null;
+  const buy = /\b(buy|long)\b/i.test(t), sell = /\b(sell|short)\b/i.test(t), symbol = symbolIn(t); if (buy === sell || !symbol) return null;
+  const N = '(\\d+(?:\\.\\d+)?)', g = re => { const x = new RegExp(re, 'i').exec(t); return x ? Number(x[1]) : null; };
+  const sl = g(`\\b(?:sl|s\\/l|stop(?:\\s?loss)?)\\b[^\\d]{0,12}${N}`), tp = g(`\\b(?:tp\\s?2|tp|t\\/p|target|take\\s?profit)\\b[^\\d]{0,12}${N}`), entry = g(`(?:\\bat\\b|@|\\bentry\\b|\\bfrom\\b)[^\\d]{0,12}${N}`);
+  return entry && sl ? { symbol, side: buy ? 'buy' : 'sell', entry, sl, tp } : null;
+}
+
 // Returns an error in plain words, or null when the trade makes sense.
 export function checkTrade(t, isNew = true) {
   if (!DIGITS[t.symbol]) return 'Pick a market';

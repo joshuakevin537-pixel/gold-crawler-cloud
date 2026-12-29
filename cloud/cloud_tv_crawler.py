@@ -238,12 +238,12 @@ def news_events():
     return cached("news", 900, get)
 
 
-def news_block(cfg, t, news):
-    """The high-impact event within NEWS_MIN minutes of time t, or None."""
+def news_block(cfg, t, news, minutes=NEWS_MIN):
+    """The high-impact event within that many minutes of time t, or None."""
     if not cfg["news"] or not news:
         return None
     for when, cur, title in news:
-        if cur in cfg["news"] and abs((when - t).total_seconds()) <= NEWS_MIN * 60:
+        if cur in cfg["news"] and abs((when - t).total_seconds()) <= minutes * 60:
             return when, cur, title
     return None
 
@@ -591,53 +591,100 @@ def setup_watch(sym, cfg, d1, h4, m15, now, news):
     return events, history, live
 
 
-# ---------------------------------------------------------------- engine 3: DAY TRADE (15M entries, the user's own method)
+# ---------------------------------------------------------------- engine 3: DAY TRADE and ZONE TRADE (15M entries, the user's own methods)
 DAY_ALERTS = [x.strip().upper() for x in os.getenv("DAY_ALERTS", "XAUUSD").split(",") if x.strip()]   # Telegram; the app shows all markets
 DAY_FRESH_MIN = 45          # a day-trade alert older than this is useless
 DAY_NAMES = {1: "buy", -1: "sell"}
 
 
+SD_NEWS_MIN = 30            # rule sheet: no zone trades 30 minutes either side of big news
+MAX_LOSSES = 2              # rule sheet: stop for the day after two losses
+THIN_DAYS = {(12, 24), (12, 25), (12, 31), (1, 1)}      # holidays: thin market, no zone trades
+
+
+def thin_day(t):
+    x = t.tz_convert(NY)
+    return (x.month, x.day) in THIN_DAYS
+
+
 def day_trades(sym, cfg, m15, now, news):
-    """Replays day_engine over the 15m history: London open to 15:00 New York, no entries around news, one trade at a time."""
-    m = closed(m15, 15, now); d = cfg["digits"]; t15 = m.index; q = pd.Timedelta(minutes=15)
-    trades, zones = day_engine.run(m, cfg["fx"])
-    M = {x: m[x].values.astype(float) for x in "ohlc"}; C = day_engine.CFG
-    events, history, pos, free = [], [], None, -1
+    """Two 15M methods over the same candles, one trade at a time and at most two losses a day (Kampala day):
+    'day' = POC + FVG, session hours only; 'sd' = supply/demand zones (the user's rule sheet), day and night."""
+    m = closed(m15, 15, now); d = cfg["digits"]; t15 = m.index; q = pd.Timedelta(minutes=15); ny = cfg["fx"]
+    trades, zones = day_engine.run(m, ny)
+    sd, book = day_engine.run_sd(m, ny)
+    M = {x: m[x].values.astype(float) for x in "ohlc"}; C = day_engine.CFG; X = day_engine.SD
+    events, history, pos, free, losses = [], [], None, -1, {}
+    kday = lambda t: t.tz_convert(KLA).date()
 
-    def ev(kind, t, text, key, **data):
+    def ev(kind, t, text, key, eng, **data):
         data = {k: (v.isoformat() if isinstance(v, pd.Timestamp) else v) for k, v in data.items()}
-        events.append(dict(key=f"{sym}:day_{kind}:{key}", symbol=sym, type="day_" + kind, t=t.isoformat(), text="[DAY TRADE] " + text, data={**data, "engine": "day"}))
+        events.append(dict(key=f"{sym}:day_{kind}:{key}", symbol=sym, type="day_" + kind, t=t.isoformat(),
+                           text=("[ZONE TRADE] " if eng == "sd" else "[DAY TRADE] ") + text, data={**data, "engine": eng}))
 
-    for t in trades:
+    blocked = lambda at, eng: (news_block(cfg, at, news, SD_NEWS_MIN) or (cfg["fx"] and thin_day(at))) if eng == "sd" else (not in_trading_hours(at) or news_block(cfg, at, news))
+    for t, eng in sorted([(t, "sd") for t in sd] + [(t, "day") for t in trades], key=lambda x: (x[0]["i"], x[1] != "sd")):
         at = t15[t["i"]] + q
-        if t["i"] <= free or not in_trading_hours(at) or news_block(cfg, at, news):
+        if t["i"] <= free or losses.get(kday(at), 0) >= MAX_LOSSES or blocked(at, eng):
             continue
-        r = day_engine.follow(t, M, C["hold"]); key = f"{t['tf']}:{int(at.timestamp())}"; side = DAY_NAMES[t["side"]]
-        lv = dict(setup=at, side=side, tf=t["tf"], entry=round(t["entry"], d), sl=round(t["sl"], d), tp1=round(t["tp1"], d), tp=round(t["tp2"], d), poc=round(t["poc"], d))
-        ev("signal", at, f"{side.upper()} on {t['tf']}: POC {t['poc']:.{d}f} held, 15M closed at {t['entry']:.{d}f}.", key, **lv)
-        h = dict(setup=at, side=side, engine="day", entry=lv["entry"], sl=lv["sl"], tp=lv["tp"], status="open", r=None, filled=at)
+        r = day_engine.follow(t, M, C["hold"]); key = f"{'SD' if eng == 'sd' else ''}{t['tf']}:{int(at.timestamp())}"; side = DAY_NAMES[t["side"]]
+        lv = dict(setup=at, side=side, tf=t["tf"], entry=round(t["entry"], d), sl=round(t["sl"], d), tp1=round(t["tp1"], d), tp=round(t["tp2"], d), night=not in_trading_hours(at))
+        if eng == "sd":
+            lv.update(near=round(t["near"], d), far=round(t["far"], d), form=t["kind"], engulf=bool(t["engulf"]), rr=round(t["rr"], 1), openTarget=not t["opp"])
+            zone_name = "demand" if t["side"] == 1 else "supply"
+            ev("signal", at, f"{side.upper()} from {t['tf']} {zone_name} {lv['near']:.{d}f}-{lv['far']:.{d}f}: 15M closed out of the zone at {t['entry']:.{d}f}.", key, eng, **lv)
+        else:
+            lv["poc"] = round(t["poc"], d)
+            ev("signal", at, f"{side.upper()} on {t['tf']}: POC {t['poc']:.{d}f} held, 15M closed at {t['entry']:.{d}f}.", key, eng, **lv)
+        h = dict(setup=at, side=side, engine=eng, entry=lv["entry"], sl=lv["sl"], tp=lv["tp"], status="open", r=None, filled=at)
         history.append(h)
         end = r["plan"]
         if r["hit1"] is not None:
-            ev("tp1", t15[r["hit1"]] + q, f"TP1 hit at {lv['tp1']:.{d}f}.", key, **lv)
+            ev("tp1", t15[r["hit1"]] + q, f"TP1 hit at {lv['tp1']:.{d}f}.", key, eng, **lv)
         if end is None:
-            pos = {**lv, "hit1": r["hit1"] is not None}; free = len(m)
+            pos = {**lv, "engine": eng, "hit1": r["hit1"] is not None}; free = len(m)
             continue
         free = end[1]; res = round(end[0], 2); shut = t15[end[1]] + q
+        if res < 0:
+            losses[kday(shut)] = losses.get(kday(shut), 0) + 1
         px = {"sl": lv["sl"], "be": lv["entry"], "tp2": lv["tp"], "time": round(M["c"][end[1]], d)}[end[2]]
         h.update(status="won" if res > 0 else "lost", r=res, exit=px, closed=shut)
-        ev("exit", shut, f"{ {'sl': 'SL hit', 'be': 'Closed at entry after TP1', 'tp2': 'TP2 hit', 'time': 'Closed after 24 hours'}[end[2]] } at {px:.{d}f}: {res:+.2f}R.", key, **lv, exit=px, r=res, how=end[2])
+        ev("exit", shut, f"{ {'sl': 'SL hit', 'be': 'Closed at entry after TP1', 'tp2': 'TP2 hit', 'time': 'Closed after 24 hours'}[end[2]] } at {px:.{d}f}: {res:+.2f}R.", key, eng, **lv, exit=px, r=res, how=end[2])
+    today = losses.get(kday(now), 0); idle = pos is None and today < MAX_LOSSES
     waiting = []
     for tf, z in zones.items():
-        s = z["side"]; edge = z["lo"] if s == 1 else z["hi"]; 
+        s = z["side"]; edge = z["lo"] if s == 1 else z["hi"]
         risk = max(abs(z["poc"] - (edge - s * C["buf_atr"] * z["atr"])), C["min_risk_atr"] * z["atr"]); sl = z["poc"] - s * risk
         w = dict(tf=tf, side=DAY_NAMES[s], poc=round(z["poc"], d), fvg=[round(float(x), d) for x in z["fvg"]], sl=round(sl, d),
                  tp1=round(z["poc"] + s * risk, d), tp=round(z["poc"] + s * C["tp2_r"] * risk, d), touched=z["touched"] is not None)
         waiting.append(w)
-        if z["touched"] is not None and pos is None and in_trading_hours(now):
+        if z["touched"] is not None and idle and in_trading_hours(now):
             at = t15[z["touched"]] + q
-            ev("ready", at, f"Price is at the {tf} POC {w['poc']:.{d}f}: wait for a 15M close {'above' if s == 1 else 'below'} it.", f"{tf}:{int(t15[z['row']].timestamp())}", **{k: v for k, v in w.items() if k != "fvg"}, setup=at)
-    return events, history, dict(pos=pos, waiting=waiting)
+            ev("ready", at, f"Price is at the {tf} POC {w['poc']:.{d}f}: wait for a 15M close {'above' if s == 1 else 'below'} it.", f"{tf}:{int(t15[z['row']].timestamp())}", "day", **{k: v for k, v in w.items() if k != "fvg"}, setup=at)
+    price = float(M["c"][-1]); sheet = []; seen = set()
+    reach = 3 * float(day_engine.atr(day_engine.group(m, "4h", ny))[-1])      # further than this is not a day trade today
+    for z in book["zones"]:
+        if (z["tf"], z["side"], round(float(z["near"]), d)) in seen:
+            continue
+        seen.add((z["tf"], z["side"], round(float(z["near"]), d)))
+        s = z["side"]; near, far = float(z["near"]), float(z["far"])
+        sl = float(min(z.get("ext", far), far) if s == 1 else max(z.get("ext", far), far)) - s * X["buf_atr"] * float(z["atr"]); risk = (near - sl) * s
+        opp = [float(y["near"]) for y in book["all"] if y["side"] == -s and (y["near"] - near) * s > 0]
+        tgt = (min(opp) if s == 1 else max(opp)) if opp else near + s * X["open_r"] * risk
+        w = dict(tf=z["tf"], side=DAY_NAMES[s], zone="demand" if s == 1 else "supply", near=round(near, d), far=round(far, d), form=z["kind"], base=int(z["base"]), ok=bool(z["ok"]),
+                 touched=z.get("touch") is not None, sl=round(sl, d), tp1=round(near + s * X["min_r"] * risk, d), tp=round(tgt, d), rr=round((tgt - near) * s / risk, 1), openTarget=not opp, close=bool(abs(price - near) <= reach))
+        sheet.append((abs(price - near), w))
+        if w["touched"] and w["ok"] and w["rr"] >= X["min_r"] and idle and not blocked(now, "sd"):
+            at = t15[z["touch"]] + q
+            ev("ready", at, f"Price is in the {w['tf']} {w['zone']} zone {w['near']:.{d}f}-{w['far']:.{d}f}: wait for a 15M candle to close {'above' if s == 1 else 'below'} it.",
+               f"SD{w['tf']}:{int(t15[z['born']].timestamp())}", "sd", **w, setup=at, night=not in_trading_hours(at))
+    sheet = [w for _, w in sorted(sheet, key=lambda x: x[0])]
+    good = [w for w in sheet if w["ok"] and w["rr"] >= X["min_r"]][:3]
+    weak = [next((w for w in sheet if w["side"] == k and w not in good), None) for k in ("buy", "sell")]      # nearest others, for the map only
+    d15 = int(day_engine.known_direction(day_engine.group(m, "15min", ny), len(m), 1)[-1])
+    names = {1: "bullish", -1: "bearish", 0: "not clear"}
+    return events, history, dict(pos=pos, waiting=waiting, zones=good + [w for w in weak if w], losses=today,
+                                 bias=dict(h4=names[book["d4"]], h1=names[book["d1"]], m15=names[d15]))
 
 
 # ---------------------------------------------------------------- telemetry
@@ -825,18 +872,30 @@ def telegram_card(e, m, now=None):
     return f"<b>{sym}</b>\n{html_escape(e['text'])}\n{foot}"
 
 
+def lot_line(sym, entry, sl):
+    """What 0.01 lots risks, and the smallest balance that keeps it at 1%. Only where a lot is the same at nearly every broker."""
+    dist = abs(entry - sl)
+    usd = {"XAUUSD": dist, "EURUSD": dist * 1000, "USDJPY": dist * 1000 / entry}.get(sym)
+    return f"💰 0.01 lots risks ${usd:.2f}. That is 1% of ${math.ceil(usd * 100):,}.\n" if usd else ""
+
+
 def day_card(e, m, now=None):
-    x, sym, t = e["data"], e["symbol"], e["type"]; d = MARKETS[sym]["digits"]; sell = x["side"] == "sell"; side = x["side"].upper()
-    f = lambda v: f"<code>{v:.{d}f}</code>"; foot = f"<i>Day trade · {x['tf']} · {kla(e['t'])} Kampala</i>"
+    x, sym, t = e["data"], e["symbol"], e["type"]; d = MARKETS[sym]["digits"]; sell = x["side"] == "sell"; side = x["side"].upper(); sd = x.get("engine") == "sd"
+    f = lambda v: f"<code>{v:.{d}f}</code>"; foot = f"<i>{'Zone trade' if sd else 'Day trade'} · {x['tf']} · {kla(e['t'])} Kampala</i>"
+    zone = f"{x['tf']} {'supply' if sell else 'demand'} zone {f(x['near'])} to {f(x['far'])}" if sd else ""
+    night = "🌙 Night trade: this method lost at night in past tests. Go smaller or skip.\n" if x.get("night") else ""
     if t == "day_ready":
-        return (f"👀 <b>{sym} GET READY TO {side}</b>\n\nPrice is at the {x['tf']} POC: {f(x['poc'])}\n"
-                f"Wait for the next 15M candle to close {'BELOW' if sell else 'ABOVE'} it.\n\n"
-                f"❌ SL would be near: {f(x['sl'])}\n🎯 TP1 near: {f(x['tp1'])}\n🎯 TP2 near: {f(x['tp'])}\n\nNot a signal yet. I will send it if the candle confirms.\n{foot}")
+        return (f"👀 <b>{sym} GET READY TO {side}</b>\n\nPrice is {'in the ' + zone if sd else 'at the ' + x['tf'] + ' POC: ' + f(x['poc'])}\n"
+                f"Wait for a 15M candle to close {'BELOW' if sell else 'ABOVE'} {f(x['near']) if sd else 'it'}.\n\n"
+                f"❌ SL would be near: {f(x['sl'])}\n🎯 TP1 near: {f(x['tp1'])}\n🎯 TP2 near: {f(x['tp'])}\n\n{night}Not a signal yet. I will send it if the candle confirms.\n{foot}")
     if t == "day_signal":
         price = (m or {}).get("price"); late = price and abs(price - x["entry"]) > 0.25 * abs(x["entry"] - x["sl"])
-        return (f"{'🔴' if sell else '🟢'} <b>{sym} {side}{'' if late else ' NOW'}</b>\n\n✅ ENTRY: {f(x['entry'])}\n❌ STOP LOSS (SL): {f(x['sl'])}\n"
+        wide = m and m.get("spreadOk") is False
+        return (f"{'🔴' if sell else '🟢'} <b>{sym} {side}{'' if late or wide else ' NOW'}</b>\n\n✅ ENTRY: {f(x['entry'])}\n❌ STOP LOSS (SL): {f(x['sl'])}\n"
                 f"🎯 TAKE PROFIT (TP1): {f(x['tp1'])}\n🎯 TAKE PROFIT (TP2): {f(x['tp'])}\n\n"
+                + (f"📍 From the {zone}\n" if sd else "") + ("🕯 Engulfing candle: the stronger kind of confirmation\n" if x.get("engulf") else "") + lot_line(sym, x["entry"], x["sl"])
                 + (f"⚠️ Price has moved to {f(price)}. Skip it if that is far from the entry.\n" if late else "")
+                + ("⚠️ The spread is wide now: NO TRADE until it is normal.\n" if wide else "") + night
                 + f"At TP1: close half and move SL to entry.\nUse proper risk management\n{foot}")
     if t == "day_tp1":
         return f"🎯 <b>{sym} {side} TP1 HIT ✅</b>\n\nClose half and move your SL to entry: {f(x['entry'])}\nThe rest runs to TP2: {f(x['tp'])}\n\n{foot}"
@@ -1047,7 +1106,7 @@ def run_once(force_snapshot=False):
             dev, dhist, day = day_trades(sym, cfg, m15, now, news)
         except Exception as e:                        # engine 3 must never stop the others
             log(sym, "day trade engine failed:", type(e).__name__, e)
-            dev, dhist, day = [], [], dict(pos=None, waiting=[])
+            dev, dhist, day = [], [], dict(pos=None, waiting=[], zones=[], losses=0, bias=None)
         events = events + wev + dev
         price = round((bid + ask) / 2, d)
         spread = round(ask - bid, d)
@@ -1114,6 +1173,8 @@ def run_once(force_snapshot=False):
                            poc=round(wz["poc"], d), kind=wz["kind"]) if wz else None,
             levels=key_levels(live["m15"], live["h4"], now, price, d) if cfg["fx"] else None,
             day={k: (v.isoformat() if isinstance(v, pd.Timestamp) else v) for k, v in day["pos"].items()} if day["pos"] else None, dayZones=day["waiting"],
+            sdZones=day["zones"], bias=day["bias"], dayLosses=day["losses"], thin=bool(cfg["fx"] and thin_day(now)),
+            newsAt=[[int(n[0].timestamp()), f"{n[1]} {n[2]}"] for n in sorted(news or [], key=lambda n: n[0]) if n[1] in cfg["news"] and n[0] > now - pd.Timedelta(hours=1)][:4],
             watchBias="up" if wl["bias"] > 0 else "down" if wl["bias"] < 0 else None, core=cfg.get("core", True),
             candles=[[int(t.timestamp()), round(r.o, d), round(r.h, d), round(r.l, d), round(r.c, d)] for t, r in h4c.iterrows()],
             candles15=[[int(t.timestamp()), round(r.o, d), round(r.h, d), round(r.l, d), round(r.c, d)] for t, r in m15c.iterrows()],
@@ -1137,7 +1198,7 @@ def run_once(force_snapshot=False):
     # fresh charts when they matter, few saves otherwise (the free storage allows about 2,000 a month)
     gap = 55 * 60 if now.weekday() >= 5 or not in_trading_hours(now) else 13 * 60 if session_name(now) == "London + New York" else 28 * 60
     snap_due = force_snapshot or (time.time() - last_snap >= gap if last_snap else now.minute < 15) or bool(fresh)
-    snapshot = dict(mode="Signals only: [CORE BUY] + [SETUP WATCH] + [DAY TRADE]", session=session_name(now), generatedAt=now.isoformat(),
+    snapshot = dict(mode="Signals only: [CORE BUY] + [SETUP WATCH] + [DAY TRADE] + [ZONE TRADE]", session=session_name(now), generatedAt=now.isoformat(),
                     entry="30m confirmation" if CONFIRM_30M else "15m buy limit at the broken level",
                     markets=markets)
     all_events.sort(key=lambda e: e["t"])                      # the website takes the newest 300
@@ -1165,7 +1226,7 @@ def run_once(force_snapshot=False):
     for e in to_send:
         if e["key"] in sent:
             continue
-        quiet = e["type"] in ("signal", "watch_signal") and not in_trading_hours(now)      # night signals arrive without a sound
+        quiet = e["type"] in ("signal", "watch_signal", "day_ready") and not in_trading_hours(now)      # night signals arrive without a sound
         if send_telegram(telegram_card(e, markets.get(e["symbol"]), now), silent=quiet) or not os.getenv("TELEGRAM_BOT_TOKEN"):
             sent.add(e["key"])
         log("ALERT", e["symbol"], e["type"], e["text"])

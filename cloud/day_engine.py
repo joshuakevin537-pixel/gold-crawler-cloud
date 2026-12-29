@@ -193,9 +193,111 @@ def follow(t, M, hold, start=None):
         if not entry_bar:
             if plan is None and hit1 is None and hi >= T1: hit1 = i
             if full is None and hi >= T2: full = (T2 - E) / k, i
-            if plan is None and hit1 is not None and hi >= T2: plan = 0.5 + 0.5 * (T2 - E) / k, i, "tp2"
+            if plan is None and hit1 is not None and hi >= T2: plan = 0.5 * t.get("r1", 1.0) + 0.5 * (T2 - E) / k, i, "tp2"
         if plan is not None and full is not None: break
     if end == i0 + hold:                               # day trade: out at the close when time is up
         x = (M["c"][end - 1] * s - t["entry"] * s) / t["risk"]
-        full = full or (x, end - 1); plan = plan or ((0.5 + 0.5 * x if hit1 is not None else x), end - 1, "time")
+        full = full or (x, end - 1); plan = plan or ((0.5 * t.get("r1", 1.0) + 0.5 * x if hit1 is not None else x), end - 1, "time")
     return dict(hit1=hit1, plan=plan, full=full)
+
+
+# ---------------------------------------------------------------- SUPPLY AND DEMAND (the user's rule sheet, 29 Dec 2026)
+SD = dict(base_max=3, small=0.6, leave=1.5, buf_atr=0.15, wait=4, min_r=2.0, open_r=3.0, tfs=("4H", "1H", "30M"), days={"4H": 30, "1H": 12, "30M": 6}, one_hour="not_against",
+          min_risk_atr=0.3, max_risk_atr=3.0, need_break=True, hold=96, engulf=False)
+
+
+def sd_zones(B, A, tf, cfg):
+    """A base of 1-3 small candles, then big candles that leave it and break the last swing. Known when candle j closes."""
+    out = []; o, h, l, c = B["o"], B["h"], B["l"], B["c"]; n = len(c); piv = 2
+    ph, pl = swings(h, l, piv); lastH = lastL = np.nan
+    for j in range(4, n):
+        q = j - piv
+        a = A[j - 1]
+        for s in (1, -1):
+            if not a > 0:
+                break
+            if (c[j] - o[j]) * s < 0.6 * (h[j] - l[j]) or (c[j] - o[j]) * s < 0.7 * a:           # the last leaving candle is big and clean
+                continue
+            for first in (j, j - 1):                                                             # it left in one or two candles
+                if first < j and (c[first] - o[first]) * s <= 0:
+                    continue
+                k = first - 1; m = 0
+                while m < cfg["base_max"] and k - m >= 1 and abs(c[k - m] - o[k - m]) <= cfg["small"] * a and h[k - m] - l[k - m] <= 1.2 * a:
+                    m += 1
+                if not m:
+                    continue
+                b = slice(k - m + 1, k + 1)
+                near = np.maximum(o[b], c[b]).max() if s == 1 else np.minimum(o[b], c[b]).min()  # proximal: body edge of the base
+                far = min(l[b].min(), l[first]) if s == 1 else max(h[b].max(), h[first])         # distal: wicks included
+                brk = lastH if s == 1 else lastL
+                if (c[j] - near) * s < cfg["leave"] * a or (cfg["need_break"] and not (c[j] - brk) * s > 0):
+                    continue
+                before = c[max(0, k - m - 3)]
+                kind = ("Drop" if (before - near) * s > 0 else "Rally") if s == 1 else ("Rally" if (before - near) * s > 0 else "Drop")
+                out.append(dict(side=s, near=near, far=far, atr=a, born=int(B["b"][j] - 1), tf=tf, base=m, kind=f"{kind}-Base-{'Rally' if s == 1 else 'Drop'}"))
+                break
+        if q >= 0:
+            if ph[q]: lastH = h[q]
+            if pl[q]: lastL = l[q]
+    return out
+
+
+def known_direction(B, n, size, piv=3):
+    """Direction for every 15m row, using only closed bigger candles."""
+    D = direction(B, "swing", piv); out = np.zeros(n, int)
+    for q in range(len(D)):
+        out[B["b"][q] - 1:(B["b"][q + 1] - 1 if q + 1 < len(D) else n)] = D[q]
+    if B["b"][-1] - B["a"][-1] < size:
+        out[B["b"][-1] - 1:] = D[-2] if len(D) > 1 else 0
+    return out
+
+
+def run_sd(m15, ny=True, cfg=None):
+    """Replays the supply/demand rules. Returns (trades, live zones)."""
+    cfg = {**SD, **(cfg or {})}; M = {x: m15[x].values.astype(float) for x in "ohlc"}; n = len(m15)
+    G = {tf: group(m15, r, ny) for tf, r in (("4H", "4h"), ("1H", "1h"), ("30M", "30min"))}
+    d4, d1 = known_direction(G["4H"], n, 16), known_direction(G["1H"], n, 4); born = {}
+    size = {"4H": 16, "1H": 4, "30M": 2}
+    for tf in cfg["tfs"]:
+        B = G[tf]
+        for z in sd_zones(B, atr(B), tf, cfg):
+            if z["born"] == n - 1 and B["b"][-1] - B["a"][-1] < size[tf]:                         # candle still open
+                continue
+            z["die"] = z["born"] + cfg["days"][tf] * 96; born.setdefault(z["born"], []).append(z)
+    O, H, L, C = (M[x].tolist() for x in "ohlc"); act, trades = [], []
+    for i in range(n):
+        o, h, l, c = O[i], H[i], L[i], C[i]; drop = False
+        for z in act:
+            s = z["side"]
+            if (c - z["far"]) * s < 0 or i > z["die"]:                                            # closed beyond the distal line: failed
+                z["dead"] = drop = True; continue
+            if z.get("used"):
+                continue
+            t = z.get("touch")
+            if t is None:
+                if (l <= z["near"]) if s == 1 else (h >= z["near"]):
+                    t = z["touch"] = i; z["ext"] = l if s == 1 else h
+                    bias = d4[i - 1] == s and (d1[i - 1] == s or (cfg["one_hour"] == "not_against" and d1[i - 1] == 0) or cfg["one_hour"] == "any")
+                    if not bias:
+                        z["used"] = True; continue
+                else:
+                    continue
+            z["ext"] = min(z["ext"], l) if s == 1 else max(z["ext"], h)
+            if i - t >= cfg["wait"]:
+                z["used"] = True; continue
+            if (c - o) * s > 0 and (c - z["near"]) * s > 0 and ((c - l) if s == 1 else (h - c)) >= 0.6 * (h - l) and (not cfg["engulf"] or (c - O[i - 1]) * s >= 0 and (C[i - 1] - O[i - 1]) * s < 0):      # closed out of the zone as a rejection
+                z["used"] = True
+                sl = (min(z["ext"], z["far"]) if s == 1 else max(z["ext"], z["far"])) - s * cfg["buf_atr"] * z["atr"]; risk = (c - sl) * s
+                opp = [y["near"] for y in act if y["side"] == -s and not y.get("dead") and (y["near"] - c) * s > 0]
+                tgt = (min(opp) if s == 1 else max(opp)) if opp else c + s * cfg["open_r"] * risk
+                rr = (tgt - c) * s / risk
+                if rr < cfg["min_r"] or not cfg["min_risk_atr"] * z["atr"] <= risk <= cfg["max_risk_atr"] * z["atr"]:
+                    continue
+                trades.append(dict(tf=z["tf"], side=s, i=i, zrow=z["born"], entry=c, sl=sl, risk=risk, tp1=c + s * cfg["min_r"] * risk, tp2=tgt, r1=cfg["min_r"], rr=rr, near=z["near"], far=z["far"],
+                                   kind=z["kind"], base=z["base"], opp=bool(opp), limit=False, engulf=(c - O[i - 1]) * s >= 0 and (C[i - 1] - O[i - 1]) * s < 0))
+        if drop:
+            act = [z for z in act if not z.get("dead")]
+        if i in born:
+            act += born[i]
+    live = [{**z, "ok": bool(d4[-1] == z["side"] and d1[-1] != -z["side"])} for z in act if not z.get("used")]
+    return trades, dict(zones=live, all=act, d4=int(d4[-1]), d1=int(d1[-1]))

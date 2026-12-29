@@ -165,6 +165,7 @@
   .tform .wide { grid-column:1 / -1; } #cmsgs { display:grid; gap:10px; }
   .msg { max-width:86%; padding:10px 14px; border-radius:16px; font-size:15px; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--card); border:1px solid var(--line); justify-self:start; border-bottom-left-radius:5px; }
   .msg.me { justify-self:end; background:#2b2716; border-color:#4a4122; border-radius:16px; border-bottom-right-radius:5px; } .msg.wait { color:var(--dim); }
+.bal{align-items:center;margin:0 0 12px}.bal label{flex:1;font-size:14px;color:var(--dim)}.bal input{width:120px;min-width:0;flex:0 1 130px}
   #cask { display:flex; gap:6px; flex-wrap:wrap; margin:12px 0; } #cform { position:sticky; bottom:0; display:flex; gap:8px; background:var(--bg); padding:10px 0; } #cform .btn { min-height:44px; flex:none; }
   nav svg { display:none; }
   @media (min-width:900px) { .desk { grid-template-columns:320px minmax(0,1fr); } .chart, .empty { height:380px; } }
@@ -211,10 +212,11 @@
       <label class="wide" id="topenl">When you opened it<input id="topen" type="datetime-local"></label>
       <div class="wide note bad" id="terr" role="alert"></div><div class="wide row" style="margin:0"><button class="btn gold" type="submit">Save trade</button><button class="btn" type="button" id="tcancel">Cancel</button></div>
     </form>
+    <form class="row bal" id="bform" autocomplete="off"><label for="bal">Account balance ($)</label><input id="bal" inputmode="decimal" placeholder="for your lot size"><button class="btn">Save</button></form>
     <div class="sigs" id="mine"></div>
     <div class="sec"><h2>Ask about it</h2><button class="btn" id="cclear">Clear chat</button></div>
     <div id="cmsgs" aria-live="polite"></div>
-    <div id="cask"><button class="btn">How is my trade going?</button><button class="btn">Find me a day trade on gold</button><button class="btn">What is gold doing now?</button><button class="btn">Should I move my SL?</button><button class="btn">Any news today?</button></div>
+    <div id="cask"><button class="btn">How is my trade going?</button><button class="btn">Is there a gold trade now?</button><button class="btn">What is gold doing now?</button><button class="btn">Should I move my SL?</button><button class="btn">Any news today?</button></div>
     <form id="cform"><input id="cin" maxlength="1500" placeholder="Ask, or type: sold gold at…" aria-label="Your message" autocomplete="off"><button class="btn gold" id="csend">Send</button></form>
   </div>
 </section>
@@ -223,7 +225,7 @@
   <div class="card">
     <h2>Trade journal</h2>
     <p class="note" style="margin:0 0 10px">Every signal the app gives is saved here by itself, with its result. Add how much you really made each week, and see both side by side.</p>
-    <div class="filters" id="jeng"><button data-e="all" class="on">Both engines</button><button data-e="core">Core buy</button><button data-e="watch">Setup watch</button><button data-e="day">Day trades</button></div>
+    <div class="filters" id="jeng"><button data-e="all" class="on">All</button><button data-e="core">Core buy</button><button data-e="watch">Setup watch</button><button data-e="day">Day trades</button><button data-e="sd">Zone trades</button></div>
     <div class="filters" id="jper"><button data-p="week" class="on">This week</button><button data-p="month">This month</button><button data-p="last">Last month</button><button data-p="all">All</button></div>
     <div class="dim small" id="jrange"></div>
     <div class="grid" id="jstats"></div>
@@ -283,8 +285,9 @@
       <li><b>1D plans the direction.</b> <em class="etag ec">CORE BUY</em> buys only when the last daily close is above its 50-day average.</li>
       <li><b>4H gives the signal.</b> A 4-hour candle closes above the highest high of the 100 candles before it.</li>
       <li><b>15m executes.</b> A buy limit waits at the broken level for 24 hours. Stop 1 ATR below the level, then it trails 1.5 ATR behind the best 4-hour close. The "target" line is a 2R reference only: the tested exit is the trailing stop.</li>
-      <li><b>Three engines, five markets.</b> Gold (XAUUSD), EURUSD, USDJPY, Bitcoin and Ethereum. EURUSD has no core buys.
+      <li><b>Four engines, five markets.</b> Gold (XAUUSD), EURUSD, USDJPY, Bitcoin and Ethereum. EURUSD has no core buys.
         <em class="etag eb">DAY TRADE</em> is your 15M method: 4H swings give the direction, then a strong move on 1H, 30M or 15M with a POC and an untouched FVG, and a 15M candle that closes on the right side of the POC. Gold day trades go to Telegram; other markets show here only.
+        <em class="etag eb">ZONE TRADE</em> is your supply and demand rule sheet, day and night: 1 to 3 small candles, then a strong move that breaks the last high or low. 4H must agree and 1H must not be against it. Price returns into the zone and a 15M candle closes back out of it. Stop beyond the zone, target at least 2 times the risk, no entries 30 minutes either side of big news, two losses and the day is over.
         <em class="etag ec">CORE BUY</em> is the tested breakout buy above.
         <em class="etag eb">SETUP WATCH</em><em class="etag es">BUY / SELL</em> are your video setups both ways: the daily trend and 4H swings (or a sweep of yesterday's high/low) set the direction,
         price pulls back into the volume Point of Control plus an untouched FVG or order block, and a strong 15m rejection candle gives the signal.
@@ -363,12 +366,14 @@ $('markets').innerHTML = SYMS.map(cardHTML).join('');
 
 // ---- market list: one chart at a time ----
 let SEL = 'XAUUSD'; try { SEL = localStorage.getItem('gc-market') || SEL; } catch { }
+const nextZone = m => (m?.sdZones || []).filter(z => z.ok && z.rr >= 2 && z.close).sort((a, b) => b.touched - a.touched)[0];      // supply/demand zone that fits the rules
 function statusOf(m) {                                   // short plain words for the list
   if (!m || !m.available) return ['No data', 'dim'];
   if (m.day) return ['Day ' + m.day.side + ' open', m.day.side === 'sell' ? 'bad' : 'good'];
   if (m.watch) return [m.watch.side === 'sell' ? 'Sell open' : 'Buy open', m.watch.side === 'sell' ? 'bad' : 'good'];
   if (m.position) return ['Buy open', 'good'];
   if (m.pending) return ['Buy limit waiting', 'meh'];
+  const sz = nextZone(m); if (sz) return [sz.touched ? `In the ${sz.zone} zone, watch it` : `${sz.side === 'buy' ? 'Buy' : 'Sell'} zone waiting`, sz.touched ? 'meh' : ''];
   const near = (m.dayZones || []).find(z => z.touched) || m.dayZones?.[0];
   if (near) return [near.touched ? 'At the POC, watch it' : `Day ${near.side} zone waiting`, near.touched ? 'meh' : ''];
   if (m.watchZone) return ['Watching ' + m.watchZone.side + ' zone', ''];
@@ -463,12 +468,12 @@ async function copyCard(sym) { try { await navigator.clipboard.writeText(infoTex
 async function shareCard(sym) { const text = infoText(sym);
   if (navigator.share) { try { await navigator.share({ title: 'GOLD CRAWLER · ' + sym, text }); } catch { } } else copyCard(sym); }
 
-const engTag = h => h.engine === 'day' ? `<em class="etag ${h.side === 'sell' ? 'es' : 'eb'}">DAY</em>` : h.engine === 'watch' ? `<em class="etag ${h.side === 'sell' ? 'es' : 'eb'}">WATCH</em>` : '<em class="etag ec">CORE</em>';
+const engTag = h => h.engine === 'sd' ? `<em class="etag ${h.side === 'sell' ? 'es' : 'eb'}">ZONE</em>` : h.engine === 'day' ? `<em class="etag ${h.side === 'sell' ? 'es' : 'eb'}">DAY</em>` : h.engine === 'watch' ? `<em class="etag ${h.side === 'sell' ? 'es' : 'eb'}">WATCH</em>` : '<em class="etag ec">CORE</em>';
 const tagged = t => esc(t).replace(/^\[(CORE BUY|SETUP WATCH - (BUY|SELL))\]/, (x, a, b) => `<em class="etag ${b === 'SELL' ? 'es' : b === 'BUY' ? 'eb' : 'ec'}">${a}</em>`);
 function levelsFor(sym, m) {
   const out = [];
-  if (m?.day) { const w = m.day; out.push({ tag: 'DAY TRADE · ' + w.side.toUpperCase(), cls: w.side === 'sell' ? 'es' : 'eb', side: w.side.toUpperCase(), entry: w.entry, sl: w.sl, tp1: w.tp1, tp: w.tp, rr: 2, since: w.setup,
-    plain: `Day trade on ${w.tf}, given ${when(w.setup)}. ` + (w.hit1 ? 'TP1 was hit: SL should be at your entry now.' : 'At TP1 close half and move SL to entry.') + (Math.abs(m.price - w.entry) > 0.25 * Math.abs(w.entry - w.sl) ? ' Too late to join now.' : ''), note: '' }); }
+  if (m?.day) { const w = m.day; out.push({ tag: (w.engine === 'sd' ? 'ZONE TRADE · ' : 'DAY TRADE · ') + w.side.toUpperCase(), cls: w.side === 'sell' ? 'es' : 'eb', side: w.side.toUpperCase(), entry: w.entry, sl: w.sl, tp1: w.tp1, tp: w.tp, rr: w.rr || 2, since: w.setup,
+    plain: `${w.engine === 'sd' ? `From the ${w.tf} ${w.side === 'sell' ? 'supply' : 'demand'} zone` : `Day trade on ${w.tf}`}, given ${when(w.setup)}. ` + (w.night ? 'Night trade: weaker in past tests. ' : '') + (w.hit1 ? 'TP1 was hit: SL should be at your entry now.' : 'At TP1 close half and move SL to entry.') + (Math.abs(m.price - w.entry) > 0.25 * Math.abs(w.entry - w.sl) ? ' Too late to join now.' : ''), note: '' }); }
   if (m?.watch) { const w = m.watch; out.push({ tag: 'SETUP WATCH · ' + w.side.toUpperCase(), cls: w.side === 'sell' ? 'es' : 'eb', side: w.side.toUpperCase(),
     entry: w.entry, sl: w.sl, tp: w.tp, rr: w.rr, plain: `Setup watch, given ${when(w.since)}. ` + (Math.abs(m.price - w.entry) > 0.25 * Math.abs(w.entry - w.sl) ? 'Price has moved away from the entry: too late to join.' : 'Price is still near the entry.'), note: `Target: ${w.tpWhy}. ${w.why[0].toUpperCase() + w.why.slice(1)}; ${w.zone}.`, since: w.since }); }
   if (m?.position) { const p = m.position; out.push({ tag: 'CORE BUY · OPEN', cls: 'ec', side: 'BUY', entry: p.entry, sl: p.sl, tp: p.tp,
@@ -506,7 +511,9 @@ function drawCard(sym, m) {
   const d = m.digits ?? 2;
   $('t-' + sym).textContent = trendWord(m); $('t-' + sym).className = trendWord(m) === 'Up' ? 'good' : trendWord(m) === 'Down' ? 'bad' : 'dim';
   const dz = (m.dayZones || []).find(z => z.touched) || m.dayZones?.[0];
-  $('s-' + sym).textContent = dz && !m.day ? `${dz.touched ? 'Price is at' : 'Waiting for'} the ${dz.tf} POC ${num(dz.poc, d)}: ${dz.side} only if a 15M candle closes ${dz.side === 'sell' ? 'below' : 'above'} it` : m.watchZone && !m.watch && !m.day ? `Waiting for a ${m.watchZone.side} setup between ${num(m.watchZone.lo, d)} and ${num(m.watchZone.hi, d)}` : statusOf(m)[0] === 'No setup' ? 'No setup right now' : statusOf(m)[0];
+  const sz = nextZone(m);
+  $('s-' + sym).textContent = sz && !m.day ? `${sz.touched ? 'Price is in' : 'Waiting for'} the ${sz.tf} ${sz.zone} zone ${num(sz.near, d)} to ${num(sz.far, d)}: ${sz.side} only after a 15M candle closes ${sz.side === 'sell' ? 'below' : 'above'} ${num(sz.near, d)}` : dz && !m.day ? `${dz.touched ? 'Price is at' : 'Waiting for'} the ${dz.tf} POC ${num(dz.poc, d)}: ${dz.side} only if a 15M candle closes ${dz.side === 'sell' ? 'below' : 'above'} it` : m.watchZone && !m.watch && !m.day ? `Waiting for a ${m.watchZone.side} setup between ${num(m.watchZone.lo, d)} and ${num(m.watchZone.hi, d)}` : statusOf(m)[0] === 'No setup' ? 'No setup right now' : statusOf(m)[0];
+  if (m.bias) $('s-' + sym).textContent += ` · 4H ${m.bias.h4}, 1H ${m.bias.h1}, 15M ${m.bias.m15}`;
   if (m.staleSince) $('s-' + sym).textContent += ` (chart from ${when(m.staleSince)}, new data is on its way)`;
   quote(sym, m.bid, m.ask, m.spreadLimit, d);
   const ar = m.levels?.asia; 
@@ -515,7 +522,7 @@ function drawCard(sym, m) {
   $('nw-' + sym).textContent = !m.news ? 'Not used' : /PAUSED/.test(m.newsText) ? 'Paused for news' : /unavailable/.test(m.newsText) ? 'Calendar offline' : (/next: (.*)\)$/.exec(m.newsText || '')?.[1] || 'Clear');
   $('nw-' + sym).style.color = /PAUSED/.test(m.newsText) ? 'var(--down)' : '';
   $('h-' + sym).innerHTML = '<h3>Past signals</h3>' + ((m.history || []).slice(0, 5).map(h => { const [txt, cls] = STATUS[h.status] || [h.status, ''];
-    return `<div><span>${h.side === 'sell' ? 'Sell' : 'Buy'} ${num(h.entry, d)}</span><span class="${cls}">${txt}${h.r !== null && h.r !== undefined ? ' ' + (h.r > 0 ? '+' : '') + h.r + 'R' : ''}</span><small>${when(h.setup)} · SL ${num(h.sl, d)} · ${h.engine === 'day' ? 'Day trade' : h.engine === 'watch' ? 'Setup watch' : 'Core buy'}</small></div>`; }).join('') || '<p class="note">None in the last 6 weeks.</p>');
+    return `<div><span>${h.side === 'sell' ? 'Sell' : 'Buy'} ${num(h.entry, d)}</span><span class="${cls}">${txt}${h.r !== null && h.r !== undefined ? ' ' + (h.r > 0 ? '+' : '') + h.r + 'R' : ''}</span><small>${when(h.setup)} · SL ${num(h.sl, d)} · ${h.engine === 'sd' ? 'Zone trade' : h.engine === 'day' ? 'Day trade' : h.engine === 'watch' ? 'Setup watch' : 'Core buy'}</small></div>`; }).join('') || '<p class="note">None in the last 6 weeks.</p>');
   if (sym !== SEL && BIG !== sym) return;                 // only the chosen market draws its chart
   const c = chartFor(sym); if (!c) return;
   const v15 = VIEW[sym] === '15m', raw = (v15 ? m.candles15 : m.candles) || [];
@@ -541,6 +548,7 @@ function drawCard(sym, m) {
   if (v15 && m.levels?.asia) { add(m.levels.asia[1], '#b79cff', S.Dotted, 'Asia high'); add(m.levels.asia[0], '#b79cff', S.Dotted, 'Asia low'); }
   if (v15 && m.day) { add(m.day.entry, m.day.side === 'sell' ? '#e5675a' : '#4cc38a', S.Solid, 'Day ' + m.day.side); add(m.day.sl, '#ff6b6b', S.Dashed, 'SL'); add(m.day.tp1, '#2fd38a', S.Dashed, 'TP1'); add(m.day.tp, '#2fd38a', S.Dashed, 'TP2'); }
   else if (v15) (m.dayZones || []).forEach(z => add(z.poc, '#e8b54a', S.Dashed, z.tf + ' POC ' + z.side));
+  if (!m.day) (m.sdZones || []).filter(z => z.ok && z.rr >= 2 && z.close).slice(0, 2).forEach(z => { const col = z.side === 'sell' ? '#ff8fa3' : '#7fd6c2'; add(z.near, col, S.Solid, `${z.tf} ${z.zone}`); add(z.far, col, S.Dotted, 'zone end'); });
   if (!m.pending && !m.position && m.buyLevel) add(m.buyLevel, '#8b8b8b', S.Dotted, 'Breakout');
   // shaded reward (green) and risk (red) zones from the signal to now
   const zt = w ? { entry: w.entry, sl: w.sl, tp: w.tp, from: Date.parse(w.since) / 1000 }
@@ -611,9 +619,10 @@ function drawSession() {
 let EV = [], evAll = false;
 function drawFeed() {
   const line = e => { const x = e.data || {}, d = M[e.symbol]?.digits ?? (e.symbol === 'USDJPY' ? 3 : e.symbol === 'EURUSD' ? 5 : 2), f = v => num(v, d), k = String(e.type).replace(/^(watch|day)_/, ''), side = x.side === 'sell' ? 'Sell' : 'Buy';
+    if (k === 'ready' && x.engine === 'sd') return [`In the ${x.tf} ${x.zone} zone, get ready to ${x.side}`, `Zone ${f(x.near)} to ${f(x.far)} · wait for the 15M close`];
     if (k === 'ready') return [`At the ${x.tf} POC, get ready to ${x.side}`, `POC ${f(x.poc)} · wait for the 15M close`];
     if (k === 'tp1') return [`${side} TP1 hit`, `Close half, SL to ${f(x.entry)}`];
-    if (e.type === 'day_signal') return [`${side} signal (day trade ${x.tf})`, `Entry ${f(x.entry)} · SL ${f(x.sl)} · TP1 ${f(x.tp1)} · TP2 ${f(x.tp)}`];
+    if (e.type === 'day_signal') return [`${side} signal (${x.engine === 'sd' ? 'zone' : 'day'} trade ${x.tf})`, `Entry ${f(x.entry)} · SL ${f(x.sl)} · TP1 ${f(x.tp1)} · TP2 ${f(x.tp)}`];
     return k === 'signal' && x.entry ? [e.type === 'signal' ? 'Buy limit' : side + ' signal', `Entry ${f(x.entry)} · SL ${f(x.sl)} · TP ${f(x.tp)}`] : k === 'fill' ? ['Buy active', `Entry ${f(x.entry)} · SL ${f(x.sl)}`]
       : k === 'trail' ? ['Stop moved up', `New SL ${f(x.sl)}`] : k === 'exit' ? [`${side} closed ${x.r > 0 ? 'in profit' : x.r < 0 ? 'at a loss' : 'at entry'}`, `At ${f(x.exit)} · ${x.r > 0 ? '+' : ''}${x.r}R`] : k === 'expired' ? ['Buy limit cancelled', 'Price did not reach the entry'] : ['Alert', e.text]; };
   $('events').innerHTML = EV.slice(0, evAll ? 40 : 6).map(e => { const [a, b] = line(e); return `<div class="ev"><b>${esc(e.symbol)} · ${esc(a)}</b><time>${when(e.t)}</time><span>${esc(b)}</span></div>`; }).join('') || 'Nothing yet.';
@@ -738,7 +747,7 @@ function download(name, rows) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 $('jcsv1').onclick = () => download('gold-crawler-signals.csv', [['Market', 'Engine', 'Side', 'Setup (UTC)', 'Entry', 'Stop', 'Target', 'Status', 'Filled (UTC)', 'Closed (UTC)', 'Exit', 'Result R'],
-  ...J.trades.map(t => [t.symbol, t.engine === 'day' ? 'DAY TRADE' : t.engine === 'watch' ? 'SETUP WATCH' : 'CORE BUY', t.side, t.setup, t.entry, t.sl, t.tp, t.status, t.filled, t.closed, t.exit, t.r])]);
+  ...J.trades.map(t => [t.symbol, t.engine === 'sd' ? 'ZONE TRADE' : t.engine === 'day' ? 'DAY TRADE' : t.engine === 'watch' ? 'SETUP WATCH' : 'CORE BUY', t.side, t.setup, t.entry, t.sl, t.tp, t.status, t.filled, t.closed, t.exit, t.r])]);
 $('jcsv2').onclick = () => { if (!J.reports) return toast('Unlock your reports first'); download('gold-crawler-weekly-reports.csv', [['Week starting', 'Made ($)', 'Trades taken', 'Notes'], ...J.reports.map(r => [r.week, r.made, r.taken, r.notes])]); };
 loadJournal(); setInterval(loadJournal, 10 * 60 * 1000);
 
@@ -753,7 +762,7 @@ async function api(body, ms = 45000) {
 function showLock() { const on = !!J.key && !!C.trades; $('clock').hidden = on; $('copen').hidden = !on; }
 async function openChat() {
   if (!J.key) { C.trades = null; return showLock(); }
-  try { C.trades = (await api(null, 12000)).trades; $('clockmsg').textContent = ''; showLock(); drawMine(); drawChat(); }
+  try { const j = await api(null, 12000); C.trades = j.trades; $('bal').value = j.balance ?? ''; $('clockmsg').textContent = ''; showLock(); drawMine(); drawChat(); }
   catch (e) { if (e.code === 401) { localStorage.removeItem('jkey'); J.key = ''; C.trades = null; } $('clockmsg').textContent = e.code ? e.message : 'Could not reach the server. Try again.'; showLock(); }
 }
 $('cun').onclick = async () => { J.key = $('cpw').value.trim(); if (!J.key) return; $('clockmsg').textContent = 'Checking…'; await openChat();
@@ -774,6 +783,7 @@ function drawMine() {
     + (open.length ? '' : '<div class="card none">No open trade saved. Tap "Add trade", or type it below, for example: sold gold at 3598 sl 3606 tp 3576</div>')
     + (done.length ? `<div class="card"><h2>Closed</h2>${done.map(t => { const f = TL.tradeFacts(t); return `<div class="ev"><b>${esc(t.symbol)} ${t.side} ${TL.fmt(t.entry, t.symbol)}</b><b class="${f.r >= 0 ? 'good' : 'bad'}">${f.money !== null ? (f.money < 0 ? '-' : '+') + '$' + Math.abs(f.money).toFixed(2) : (f.r >= 0 ? '+' : '') + f.r.toFixed(1) + 'x risk'}</b><span>Closed at ${TL.fmt(t.exit, t.symbol)}, ${when(t.closed)}</span></div>`; }).join('')}</div>` : '');
 }
+$('bform').onsubmit = async e => { e.preventDefault(); try { const j = await api({ action: 'balance', balance: $('bal').value }, 15000); $('bal').value = j.balance ?? ''; $('bal').blur(); toast('Balance saved. Only you can see it'); } catch (er) { toast(er.message); } };
 async function tradeAct(body) { C.trades = (await api(body, 15000)).trades; drawMine(); }
 const localNow = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 function tradeForm(t, edit) {
@@ -804,7 +814,7 @@ function drawChat() {
 async function ask(text) {
   text = text.trim(); if (!text || C.busy) return;
   C.log.push({ role: 'user', text }); C.busy = true; drawChat(); $('cmsgs').lastElementChild.scrollIntoView({ block: 'center' });
-  try { const j = await api({ messages: C.log.slice(-12) }); C.log.push({ role: 'bot', text: j.reply }); if (j.draft) tradeForm(j.draft); }
+  try { const j = await api({ messages: C.log.slice(-12) }); C.log.push({ role: 'bot', text: j.reply }); if (j.balance) $('bal').value = j.balance; if (j.draft) tradeForm(j.draft); }
   catch (e) { C.log.pop(); $('cin').value = text; toast(e.code ? e.message : 'No answer. Check your internet and send again.'); }
   C.busy = false; C.log = C.log.slice(-40); try { localStorage.setItem('gc-chat', JSON.stringify(C.log)); } catch { }
   drawChat(); if ($('tform').hidden) $('cmsgs').lastElementChild.scrollIntoView({ block: 'center' });

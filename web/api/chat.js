@@ -7,7 +7,8 @@ import { put, get } from '@vercel/blob';
 import { readStore, readBody } from './_store.js';
 import { liveQuotes } from './quotes.js';
 import { KNOWLEDGE } from './_knowledge.js';
-import { tradeFacts, tradeText, parseTrade, checkTrade, symbolIn, fmt } from '../public/lib/trade.js';
+import { verdict, planCheck, dayLosses } from './_rules.js';
+import { tradeFacts, tradeText, parseTrade, parsePlan, checkTrade, symbolIn, fmt } from '../public/lib/trade.js';
 
 export const config = { maxDuration: 45 };
 const MPATH = 'gold-crawler/my-trades.json';        // its own file, so the scanner's saves can never touch it
@@ -17,11 +18,11 @@ const n = v => v === '' || v === null || v === undefined ? null : Number(String(
 
 async function readMine() {                          // a storage error must throw: never save over trades we could not read
   const r = await get(MPATH, { access: 'private', useCache: false });
-  if (!r) return [];
+  if (!r) return { trades: [], balance: null };
   if (r.statusCode !== 200) throw new Error('storage ' + r.statusCode);
-  return JSON.parse(await new Response(r.stream).text()).trades || [];
+  const j = JSON.parse(await new Response(r.stream).text()); return { trades: j.trades || [], balance: j.balance ?? null };
 }
-const saveMine = trades => put(MPATH, JSON.stringify({ trades }), { access: 'private', allowOverwrite: true, addRandomSuffix: false, contentType: 'application/json' });
+const saveMine = (trades, balance) => put(MPATH, JSON.stringify({ trades, balance }), { access: 'private', allowOverwrite: true, addRandomSuffix: false, contentType: 'application/json' });
 
 function change(trades, b) {                         // returns an error text, or null after changing the list
   const now = new Date().toISOString(), t = trades.find(x => x.id === b.id);
@@ -49,9 +50,11 @@ function marketText(sym, m, q) {
   if (!m?.available) return `${sym}: no scan data.`;
   const f = v => fmt(v, sym), L = [`${sym}: price ${f(q ? (q.bid + q.ask) / 2 : m.price)}.`, `Trend ${m.watchBias || (m.trend === 'UP' ? 'up' : m.trend === 'DOWN' ? 'down' : 'not clear')}.`];
   const px = q ? (q.bid + q.ask) / 2 : m.price;
-  if (m.day) L.push(`DAY TRADE OPEN (${m.day.tf}): ${m.day.side} given ${kla(m.day.setup)}, entry ${f(m.day.entry)}, SL ${f(m.day.sl)}, TP1 ${f(m.day.tp1)}, TP2 ${f(m.day.tp)}.${m.day.hit1 ? ' TP1 already hit, SL at entry.' : ''} ${Math.abs(px - m.day.entry) > 0.25 * Math.abs(m.day.entry - m.day.sl) ? 'TOO LATE to join.' : 'Price is still near the entry.'}`);
+  if (m.day) L.push(`${m.day.engine === 'sd' ? 'ZONE TRADE' : 'DAY TRADE'} OPEN (${m.day.tf}): ${m.day.side} given ${kla(m.day.setup)}, entry ${f(m.day.entry)}, SL ${f(m.day.sl)}, TP1 ${f(m.day.tp1)}, TP2 ${f(m.day.tp)}.${m.day.hit1 ? ' TP1 already hit, SL at entry.' : ''} ${Math.abs(px - m.day.entry) > 0.25 * Math.abs(m.day.entry - m.day.sl) ? 'TOO LATE to join.' : 'Price is still near the entry.'}`);
   for (const z of m.dayZones || []) L.push(`Day-trade plan on ${z.tf}: ${z.side} at the POC ${f(z.poc)} (FVG ${f(z.fvg[0])} to ${f(z.fvg[1])}). ${z.touched ? 'Price HAS REACHED the POC: now wait for the 15M close.' : 'Price has not come back to it yet.'} Enter only when a 15M candle closes ${z.side === 'sell' ? 'below' : 'above'} the POC. SL near ${f(z.sl)}, TP1 near ${f(z.tp1)}, TP2 near ${f(z.tp)}.`);
-  if (!m.day && !(m.dayZones || []).length) L.push('Day trade: no clean POC + FVG zone right now.');
+  if (m.bias) L.push(`Direction: 4H ${m.bias.h4}, 1H ${m.bias.h1}, 15M ${m.bias.m15}.`);
+  for (const z of m.sdZones || []) L.push(`${z.tf} ${z.zone} zone ${f(z.near)} to ${f(z.far)} (${z.form}), ${z.ok ? 'agrees with 4H' : 'WEAK: against the 4H or 1H direction, no trade from it'}${z.touched ? ', price is in it now' : ''}. ${z.ok ? `Plan: ${z.side} only after a 15M candle closes ${z.side === 'sell' ? 'below' : 'above'} ${f(z.near)}; SL near ${f(z.sl)}, TP1 near ${f(z.tp1)}, TP2 near ${f(z.tp)}${z.rr < 2 ? ' (target too close: NO TRADE)' : ''}.` : ''}`);
+  if (!m.day && !(m.dayZones || []).length) L.push('No clean POC + FVG zone right now.');
   if (m.watch) L.push(`Open ${m.watch.side} signal (setup watch) given ${kla(m.watch.since)}: entry ${f(m.watch.entry)}, SL ${f(m.watch.sl)}, TP ${f(m.watch.tp)}. ${Math.abs(px - m.watch.entry) > 0.25 * Math.abs(m.watch.entry - m.watch.sl) ? `TOO LATE to enter: price has moved ${f(Math.abs(px - m.watch.entry))} away from the entry.` : 'Price is still near the entry.'}`);
   else if (m.watchZone) L.push(`Waiting for a ${m.watchZone.side} setup between ${f(m.watchZone.lo)} and ${f(m.watchZone.hi)}.`);
   if (m.position) L.push(`Core buy open: entry ${f(m.position.entry)}, SL ${f(m.position.sl)}.`);
@@ -80,7 +83,7 @@ export function wrongPrice(answer, known, prices) {
 function signalsOf(sym, m) {
   if (!m?.available) return []; const f = v => fmt(v, sym), out = [], add = (head, e, sl, tps, note) => out.push(`${sym} ${head}\nENTRY: ${f(e)}\nSL: ${f(sl)}\n${tps.map((v, i) => `TP${tps.length > 1 ? i + 1 : ''}: ${f(v)}`).join('\n')}${note ? '\n' + note : ''}`);
   const late = x => Math.abs(m.price - x.entry) > 0.25 * Math.abs(x.entry - x.sl) ? 'Too late to join: price has moved away.' : '';
-  if (m.day) add(m.day.side.toUpperCase() + ' (day trade)', m.day.entry, m.day.sl, [m.day.tp1, m.day.tp], late(m.day));
+  if (m.day) add(m.day.side.toUpperCase() + (m.day.engine === 'sd' ? ' (zone trade)' : ' (day trade)'), m.day.entry, m.day.sl, [m.day.tp1, m.day.tp], late(m.day));
   if (m.watch) add(m.watch.side.toUpperCase() + ' (setup watch)', m.watch.entry, m.watch.sl, [m.watch.tp], late(m.watch));
   if (m.pending) add('BUY LIMIT (core buy)', m.pending.price, m.pending.sl, [m.pending.tp], `Not a buy now. Wait for price to reach the entry. Valid until ${kla(m.pending.until)}.`);
   return out;
@@ -119,11 +122,15 @@ export default async function handler(req, res) {
   if (!['GET', 'POST'].includes(req.method)) { res.setHeader('Allow', 'GET, POST'); return res.status(405).json({ error: 'GET or POST only' }); }
   if (!process.env.JOURNAL_KEY || !same(req.headers['x-journal-key'], process.env.JOURNAL_KEY)) return res.status(401).json({ error: 'Wrong password' });
   let b = {}; if (req.method === 'POST') { try { b = await readBody(req); } catch { return res.status(400).json({ error: 'bad json' }); } }
-  let trades; try { trades = await readMine(); } catch (e) { console.error('my trades', e.message); return res.status(503).json({ error: 'Could not open your saved trades. Try again.' }); }
-  if (req.method === 'GET') return res.status(200).json({ trades, ai: !!process.env.GEMINI_API_KEY });
+  let trades, balance; try { ({ trades, balance } = await readMine()); } catch (e) { console.error('my trades', e.message); return res.status(503).json({ error: 'Could not open your saved trades. Try again.' }); }
+  if (req.method === 'GET') return res.status(200).json({ trades, balance, ai: !!process.env.GEMINI_API_KEY });
+  if (b.action === 'balance') {
+    const v = n(b.balance); if (v !== null && !(v > 0 && v < 1e8)) return res.status(400).json({ error: 'Type your balance as a number, for example 500' });
+    await saveMine(trades, v); return res.status(200).json({ balance: v });
+  }
   if (b.action) {
     const err = change(trades, b); if (err) return res.status(400).json({ error: err });
-    await saveMine(trades); return res.status(200).json({ trades });
+    await saveMine(trades, balance); return res.status(200).json({ trades });
   }
 
   const messages = (Array.isArray(b.messages) ? b.messages : []).slice(-12).filter(x => x && typeof x.text === 'string' && x.text.trim())
@@ -149,7 +156,19 @@ export default async function handler(req, res) {
     const sent = await telegram(list.join('\n\n'));
     return res.status(200).json({ ai: false, reply: sent ? 'Sent to your Telegram ✅\n\n' + list.join('\n\n') : 'I could not send it from the chat, because the Telegram key is not set up on Vercel yet. New signals still go to Telegram by themselves. Here it is:\n\n' + list.join('\n\n') });
   }
-  const reply = await askAI(KNOWLEDGE + '\n\n' + facts + bars, messages, Object.fromEntries(Object.keys(mk).map(k => [k, quotes[k]?.bid || mk[k].price])));
+  // the rule sheet is checked in code, so the AI can never talk a broken rule into a trade
+  const rules = { trades, balance, now: Date.now(), scanned: Date.parse(store.snapshot?.generatedAt || store.receivedAt || 0) };
+  const said = /\b(?:balance|account)\b[^\d?]{0,18}\$?\s?(\d[\d,]*(?:\.\d+)?)/i.exec(ask.text);
+  if (said && !/\?/.test(ask.text) && n(said[1]) > 0) {
+    rules.balance = n(said[1]); await saveMine(trades, rules.balance);
+    return res.status(200).json({ ai: false, balance: rules.balance, reply: `Saved. Your balance is $${rules.balance}, so 1% is $${(rules.balance / 100).toFixed(2)} a trade.\n\n` + verdict(topic, mk[topic], quotes[topic], rules) });
+  }
+  const plan = parsePlan(ask.text);
+  if (plan) return res.status(200).json({ ai: false, reply: checkTrade({ ...plan, lots: null }) || planCheck(plan, mk[plan.symbol], quotes[plan.symbol], rules) });
+  if (!/\b(my|this|the) (trade|position|sl|stop)\b|\b(move|close|why|explain|what is|how)\b/i.test(ask.text) && (/\b(find|give|show|any|is there|there a|got|take|enter|check|now)\b.*\b(trade|setup|signal|entry|entries|buy|sell)\b/i.test(ask.text) || /\b(should|can|do) i (buy|sell|enter|trade|take)\b/i.test(ask.text)))
+    return res.status(200).json({ ai: false, reply: verdict(topic, mk[topic], quotes[topic], rules) });
+  const check = `\n\nRULE CHECK for ${topic} right now (done in code, never contradict it):\n${verdict(topic, mk[topic], quotes[topic], rules)}\nLosing trades the user closed today: ${dayLosses(trades, rules.now)}.`;
+  const reply = await askAI(KNOWLEDGE + '\n\n' + facts + bars + check, messages, Object.fromEntries(Object.keys(mk).map(k => [k, quotes[k]?.bid || mk[k].price])));
   if (reply) return res.status(200).json({ ai: true, reply: reply.text, model: reply.model });
 
   // built-in answer: the app's own numbers
