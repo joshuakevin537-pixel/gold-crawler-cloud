@@ -11,7 +11,7 @@ import { tradeFacts, tradeText, parseTrade, checkTrade, symbolIn, fmt } from '..
 
 export const config = { maxDuration: 45 };
 const MPATH = 'gold-crawler/my-trades.json';        // its own file, so the scanner's saves can never touch it
-const MODELS = () => [process.env.GEMINI_MODEL, 'gemini-3.8-flash', 'gemini-3.5-flash-lite'].filter(Boolean).slice(0, 2);
+const MODELS = () => [process.env.GEMINI_MODEL, 'gemini-3.5-flash-lite', 'gemini-3.8-flash'].filter(Boolean).slice(0, 2);
 const same = (a, b) => { const x = Buffer.from(String(a || '')), y = Buffer.from(String(b || '')); return x.length > 0 && x.length === y.length && timingSafeEqual(x, y); };
 const n = v => v === '' || v === null || v === undefined ? null : Number(String(v).replace(/,/g, ''));
 
@@ -75,11 +75,11 @@ async function askAI(system, messages) {
     if (!text) throw new Error('empty answer');
     return { text, model };
   };
-  // Ask the better model first. If it fails, or is quiet for 7 seconds, ask the lighter one too: the first good answer wins.
-  const [best, light] = MODELS(), stop = new AbortController(), note = m => e => { console.error('gemini', m, e.message); throw e; };
-  const first = call(best, stop.signal).catch(note(best));
+  // Ask the fast model first (3.8-flash took 7-20+ s on the free tier, Dec 2026). If it fails, or is quiet for 7 seconds, ask the second one too: the first good answer wins.
+  const [main, backup] = MODELS(), stop = new AbortController(), note = m => e => { console.error('gemini', m, e.message); throw e; };
+  const first = call(main, stop.signal).catch(note(main));
   let timer; const wait = new Promise(r => { timer = setTimeout(r, 7000); });
-  const second = Promise.race([wait, first.then(() => new Promise(() => {}), () => {})]).then(() => call(light, stop.signal).catch(note(light)));
+  const second = Promise.race([wait, first.then(() => new Promise(() => {}), () => {})]).then(() => call(backup, stop.signal).catch(note(backup)));
   try { return await Promise.any([first, second]); } catch { return null; } finally { clearTimeout(timer); stop.abort(); }
 }
 
