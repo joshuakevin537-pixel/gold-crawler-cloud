@@ -49,6 +49,9 @@ function marketText(sym, m, q) {
   if (!m?.available) return `${sym}: no scan data.`;
   const f = v => fmt(v, sym), L = [`${sym}: price ${f(q ? (q.bid + q.ask) / 2 : m.price)}.`, `Trend ${m.watchBias || (m.trend === 'UP' ? 'up' : m.trend === 'DOWN' ? 'down' : 'not clear')}.`];
   const px = q ? (q.bid + q.ask) / 2 : m.price;
+  if (m.day) L.push(`DAY TRADE OPEN (${m.day.tf}): ${m.day.side} given ${kla(m.day.setup)}, entry ${f(m.day.entry)}, SL ${f(m.day.sl)}, TP1 ${f(m.day.tp1)}, TP2 ${f(m.day.tp)}.${m.day.hit1 ? ' TP1 already hit, SL at entry.' : ''} ${Math.abs(px - m.day.entry) > 0.25 * Math.abs(m.day.entry - m.day.sl) ? 'TOO LATE to join.' : 'Price is still near the entry.'}`);
+  for (const z of m.dayZones || []) L.push(`Day-trade plan on ${z.tf}: ${z.side} at the POC ${f(z.poc)} (FVG ${f(z.fvg[0])} to ${f(z.fvg[1])}). ${z.touched ? 'Price HAS REACHED the POC: now wait for the 15M close.' : 'Price has not come back to it yet.'} Enter only when a 15M candle closes ${z.side === 'sell' ? 'below' : 'above'} the POC. SL near ${f(z.sl)}, TP1 near ${f(z.tp1)}, TP2 near ${f(z.tp)}.`);
+  if (!m.day && !(m.dayZones || []).length) L.push('Day trade: no clean POC + FVG zone right now.');
   if (m.watch) L.push(`Open ${m.watch.side} signal (setup watch) given ${kla(m.watch.since)}: entry ${f(m.watch.entry)}, SL ${f(m.watch.sl)}, TP ${f(m.watch.tp)}. ${Math.abs(px - m.watch.entry) > 0.25 * Math.abs(m.watch.entry - m.watch.sl) ? `TOO LATE to enter: price has moved ${f(Math.abs(px - m.watch.entry))} away from the entry.` : 'Price is still near the entry.'}`);
   else if (m.watchZone) L.push(`Waiting for a ${m.watchZone.side} setup between ${f(m.watchZone.lo)} and ${f(m.watchZone.hi)}.`);
   if (m.position) L.push(`Core buy open: entry ${f(m.position.entry)}, SL ${f(m.position.sl)}.`);
@@ -72,6 +75,19 @@ export function wrongPrice(answer, known, prices) {
     if (isPrice && !ok.some(v => Math.abs(v - x.v) < 1e-9 || Number(v.toFixed(x.dec)) === x.v || Math.floor(v * 10 ** x.dec) / 10 ** x.dec === x.v)) return x.raw;
   }
   return null;
+}
+
+function signalsOf(sym, m) {
+  if (!m?.available) return []; const f = v => fmt(v, sym), out = [], add = (head, e, sl, tps, note) => out.push(`${sym} ${head}\nENTRY: ${f(e)}\nSL: ${f(sl)}\n${tps.map((v, i) => `TP${tps.length > 1 ? i + 1 : ''}: ${f(v)}`).join('\n')}${note ? '\n' + note : ''}`);
+  const late = x => Math.abs(m.price - x.entry) > 0.25 * Math.abs(x.entry - x.sl) ? 'Too late to join: price has moved away.' : '';
+  if (m.day) add(m.day.side.toUpperCase() + ' (day trade)', m.day.entry, m.day.sl, [m.day.tp1, m.day.tp], late(m.day));
+  if (m.watch) add(m.watch.side.toUpperCase() + ' (setup watch)', m.watch.entry, m.watch.sl, [m.watch.tp], late(m.watch));
+  if (m.pending) add('BUY LIMIT (core buy)', m.pending.price, m.pending.sl, [m.pending.tp], `Not a buy now. Wait for price to reach the entry. Valid until ${kla(m.pending.until)}.`);
+  return out;
+}
+async function telegram(text) {
+  const tok = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_CHAT_ID; if (!tok || !chat) return false;
+  try { return (await fetch(`https://api.telegram.org/bot${tok}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text }), signal: AbortSignal.timeout(6000) })).ok; } catch { return false; }
 }
 
 async function askAI(system, messages, prices) {
@@ -123,7 +139,17 @@ export default async function handler(req, res) {
   const mine = open.length ? open.map(t => `- ${say(t)} Opened ${kla(t.opened)}. ${marks(t)}${t.lots ? ` ${t.lots} lots.` : ''}`).join('\n') : 'The user has no open trade saved in the app.';
   const facts = `FACTS (live, ${kla(Date.now())} Kampala)\nThe user's open trades:\n${mine}\n\nRecently closed by the user:\n${done.map(t => '- ' + say(t)).join('\n') || 'none'}\n\n` +
     `Markets (levels and setups from the last scan, ${store.receivedAt ? kla(store.receivedAt) : 'unknown'}):\n${Object.keys(mk).map(k => '- ' + marketText(k, mk[k], quotes[k])).join('\n')}`;
-  const reply = await askAI(KNOWLEDGE + '\n\n' + facts, messages, Object.fromEntries(Object.keys(mk).map(k => [k, quotes[k]?.bid || mk[k].price])));
+  // the last 15M candles of the market the chat is about, so "did it close below 3603?" can be answered
+  const topic = [...messages].reverse().map(x => symbolIn(x.text)).find(Boolean) || open[0]?.symbol || 'XAUUSD', c15 = (mk[topic]?.candles15 || []).slice(-12);
+  const bars = c15.length ? `\n\nLast closed 15M candles of ${topic} (Kampala open time: open high low close):\n` + c15.map(([t, ...p]) => `${kla(t * 1000).slice(-5)}: ${p.map(v => fmt(v, topic)).join(' ')} ${p[3] < p[0] ? 'bearish' : 'bullish'}`).join('\n') : '';
+
+  if (/\btelegram\b/i.test(ask.text) && /\b(send|forward|push|put)\b/i.test(ask.text)) {
+    const want = symbolIn(ask.text) || (messages.slice(-5).map(x => symbolIn(x.text)).filter(Boolean).at(-1)), list = Object.keys(mk).filter(k => !want || k === want).flatMap(k => signalsOf(k, mk[k]));
+    if (!list.length) return res.status(200).json({ ai: false, reply: `There is no active signal${want ? ' on ' + want : ''} to send. New ones go to your Telegram by themselves when they appear.` });
+    const sent = await telegram(list.join('\n\n'));
+    return res.status(200).json({ ai: false, reply: sent ? 'Sent to your Telegram ✅\n\n' + list.join('\n\n') : 'I could not send it from the chat, because the Telegram key is not set up on Vercel yet. New signals still go to Telegram by themselves. Here it is:\n\n' + list.join('\n\n') });
+  }
+  const reply = await askAI(KNOWLEDGE + '\n\n' + facts + bars, messages, Object.fromEntries(Object.keys(mk).map(k => [k, quotes[k]?.bid || mk[k].price])));
   if (reply) return res.status(200).json({ ai: true, reply: reply.text, model: reply.model });
 
   // built-in answer: the app's own numbers

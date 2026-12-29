@@ -46,8 +46,8 @@ export function mergeTrades(j, snapshot) {
   for (const [sym, m] of Object.entries(snapshot?.markets || {})) {
     for (const h of m?.history || []) {
       if (!h || !h.setup) continue;
-      const eng = h.engine === 'watch' ? 'watch' : 'core';
-      const key = eng === 'watch' ? `${sym}:watch:${h.side}:${h.setup}` : `${sym}:${h.side || 'buy'}:${h.setup}`;
+      const eng = ['watch', 'day'].includes(h.engine) ? h.engine : 'core';
+      const key = eng !== 'core' ? `${sym}:${eng}:${h.side}:${h.setup}` : `${sym}:${h.side || 'buy'}:${h.setup}`;
       const row = { key, symbol: sym, engine: eng, side: h.side || 'buy', setup: h.setup, entry: h.entry, sl: h.sl, tp: h.tp, status: h.status,
         r: h.r ?? null, filled: h.filled || null, closed: h.closed || null, exit: h.exit ?? null };
       const old = j.trades[key];

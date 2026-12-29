@@ -48,7 +48,7 @@ export default async function handler(req, res) {
     store.events = [...(store.events || []), { key: e.key, t: clip(e.t, 40) || new Date().toISOString(), symbol: clip(e.symbol, 20),
       type: clip(e.type, 20), text: clip(e.text, 500), data: e.data && typeof e.data === 'object' ? e.data : undefined }];
   }
-  store.events = (store.events || []).sort((a, b) => String(b.t).localeCompare(String(a.t))).slice(0, 80);
+  store.events = (store.events || []).sort((a, b) => String(b.t).localeCompare(String(a.t))).slice(0, 100);
   store.keys = [...seen].slice(-1500);
   const snap = body.snapshot && typeof body.snapshot === 'object' && !Array.isArray(body.snapshot);
   if (snap) {

@@ -35,6 +35,8 @@ import numpy as np
 import pandas as pd
 import requests
 
+import day_engine
+
 # ---------------------------------------------------------------- settings (tested values)
 LOOKBACK = 100          # 4H candles for the breakout level
 ATR_LEN = 14
@@ -589,6 +591,55 @@ def setup_watch(sym, cfg, d1, h4, m15, now, news):
     return events, history, live
 
 
+# ---------------------------------------------------------------- engine 3: DAY TRADE (15M entries, the user's own method)
+DAY_ALERTS = [x.strip().upper() for x in os.getenv("DAY_ALERTS", "XAUUSD").split(",") if x.strip()]   # Telegram; the app shows all markets
+DAY_FRESH_MIN = 45          # a day-trade alert older than this is useless
+DAY_NAMES = {1: "buy", -1: "sell"}
+
+
+def day_trades(sym, cfg, m15, now, news):
+    """Replays day_engine over the 15m history: London open to 15:00 New York, no entries around news, one trade at a time."""
+    m = closed(m15, 15, now); d = cfg["digits"]; t15 = m.index; q = pd.Timedelta(minutes=15)
+    trades, zones = day_engine.run(m, cfg["fx"])
+    M = {x: m[x].values.astype(float) for x in "ohlc"}; C = day_engine.CFG
+    events, history, pos, free = [], [], None, -1
+
+    def ev(kind, t, text, key, **data):
+        data = {k: (v.isoformat() if isinstance(v, pd.Timestamp) else v) for k, v in data.items()}
+        events.append(dict(key=f"{sym}:day_{kind}:{key}", symbol=sym, type="day_" + kind, t=t.isoformat(), text="[DAY TRADE] " + text, data={**data, "engine": "day"}))
+
+    for t in trades:
+        at = t15[t["i"]] + q
+        if t["i"] <= free or not in_trading_hours(at) or news_block(cfg, at, news):
+            continue
+        r = day_engine.follow(t, M, C["hold"]); key = f"{t['tf']}:{int(at.timestamp())}"; side = DAY_NAMES[t["side"]]
+        lv = dict(setup=at, side=side, tf=t["tf"], entry=round(t["entry"], d), sl=round(t["sl"], d), tp1=round(t["tp1"], d), tp=round(t["tp2"], d), poc=round(t["poc"], d))
+        ev("signal", at, f"{side.upper()} on {t['tf']}: POC {t['poc']:.{d}f} held, 15M closed at {t['entry']:.{d}f}.", key, **lv)
+        h = dict(setup=at, side=side, engine="day", entry=lv["entry"], sl=lv["sl"], tp=lv["tp"], status="open", r=None, filled=at)
+        history.append(h)
+        end = r["plan"]
+        if r["hit1"] is not None:
+            ev("tp1", t15[r["hit1"]] + q, f"TP1 hit at {lv['tp1']:.{d}f}.", key, **lv)
+        if end is None:
+            pos = {**lv, "hit1": r["hit1"] is not None}; free = len(m)
+            continue
+        free = end[1]; res = round(end[0], 2); shut = t15[end[1]] + q
+        px = {"sl": lv["sl"], "be": lv["entry"], "tp2": lv["tp"], "time": round(M["c"][end[1]], d)}[end[2]]
+        h.update(status="won" if res > 0 else "lost", r=res, exit=px, closed=shut)
+        ev("exit", shut, f"{ {'sl': 'SL hit', 'be': 'Closed at entry after TP1', 'tp2': 'TP2 hit', 'time': 'Closed after 24 hours'}[end[2]] } at {px:.{d}f}: {res:+.2f}R.", key, **lv, exit=px, r=res, how=end[2])
+    waiting = []
+    for tf, z in zones.items():
+        s = z["side"]; edge = z["lo"] if s == 1 else z["hi"]; 
+        risk = max(abs(z["poc"] - (edge - s * C["buf_atr"] * z["atr"])), C["min_risk_atr"] * z["atr"]); sl = z["poc"] - s * risk
+        w = dict(tf=tf, side=DAY_NAMES[s], poc=round(z["poc"], d), fvg=[round(float(x), d) for x in z["fvg"]], sl=round(sl, d),
+                 tp1=round(z["poc"] + s * risk, d), tp=round(z["poc"] + s * C["tp2_r"] * risk, d), touched=z["touched"] is not None)
+        waiting.append(w)
+        if z["touched"] is not None and pos is None and in_trading_hours(now):
+            at = t15[z["touched"]] + q
+            ev("ready", at, f"Price is at the {tf} POC {w['poc']:.{d}f}: wait for a 15M close {'above' if s == 1 else 'below'} it.", f"{tf}:{int(t15[z['row']].timestamp())}", **{k: v for k, v in w.items() if k != "fvg"}, setup=at)
+    return events, history, dict(pos=pos, waiting=waiting)
+
+
 # ---------------------------------------------------------------- telemetry
 def session_vwap(m15, now):
     day = now.normalize()
@@ -727,6 +778,8 @@ def telegram_card(e, m, now=None):
     f = lambda v: f"{v:.{d}f}"                        # no thousands commas: numbers get typed into MT5
     sym, t = e["symbol"], e["type"]
     watch = t.startswith("watch_")
+    if t.startswith("day_"):
+        return day_card(e, m, now)
     side = x.get("side", "buy").upper()
     foot = f"<i>{'Setup watch' if watch else 'Core buy'} · {kla(e['t'])} Kampala</i>"
     risk_line = "Use proper risk management"
@@ -770,6 +823,25 @@ def telegram_card(e, m, now=None):
     if t == "expired":
         return f"⚪ <b>{sym} BUY LIMIT CANCELLED</b>\n\nPrice did not reach the entry. Delete the order if you placed it.\n\n{foot}"
     return f"<b>{sym}</b>\n{html_escape(e['text'])}\n{foot}"
+
+
+def day_card(e, m, now=None):
+    x, sym, t = e["data"], e["symbol"], e["type"]; d = MARKETS[sym]["digits"]; sell = x["side"] == "sell"; side = x["side"].upper()
+    f = lambda v: f"<code>{v:.{d}f}</code>"; foot = f"<i>Day trade · {x['tf']} · {kla(e['t'])} Kampala</i>"
+    if t == "day_ready":
+        return (f"👀 <b>{sym} GET READY TO {side}</b>\n\nPrice is at the {x['tf']} POC: {f(x['poc'])}\n"
+                f"Wait for the next 15M candle to close {'BELOW' if sell else 'ABOVE'} it.\n\n"
+                f"❌ SL would be near: {f(x['sl'])}\n🎯 TP1 near: {f(x['tp1'])}\n🎯 TP2 near: {f(x['tp'])}\n\nNot a signal yet. I will send it if the candle confirms.\n{foot}")
+    if t == "day_signal":
+        price = (m or {}).get("price"); late = price and abs(price - x["entry"]) > 0.25 * abs(x["entry"] - x["sl"])
+        return (f"{'🔴' if sell else '🟢'} <b>{sym} {side}{'' if late else ' NOW'}</b>\n\n✅ ENTRY: {f(x['entry'])}\n❌ STOP LOSS (SL): {f(x['sl'])}\n"
+                f"🎯 TAKE PROFIT (TP1): {f(x['tp1'])}\n🎯 TAKE PROFIT (TP2): {f(x['tp'])}\n\n"
+                + (f"⚠️ Price has moved to {f(price)}. Skip it if that is far from the entry.\n" if late else "")
+                + f"At TP1: close half and move SL to entry.\nUse proper risk management\n{foot}")
+    if t == "day_tp1":
+        return f"🎯 <b>{sym} {side} TP1 HIT ✅</b>\n\nClose half and move your SL to entry: {f(x['entry'])}\nThe rest runs to TP2: {f(x['tp'])}\n\n{foot}"
+    r = x["r"]; head = {"tp2": "TP2 HIT ✅✅", "be": "CLOSED AT ENTRY after TP1 ✅", "sl": "SL HIT ❌", "time": "TIME IS UP: CLOSE IT"}[x["how"]]
+    return f"<b>{sym} {side} {head}</b>\n\nClosed at {f(x['exit'])}\n{'Profit' if r > 0 else 'Loss'}: {abs(r):.1f}x the amount risked\n\n{foot}"
 
 
 def send_telegram(text, silent=False):
@@ -971,7 +1043,12 @@ def run_once(force_snapshot=False):
         except Exception as e:                        # engine 2 must never stop engine 1
             log(sym, "setup watch failed:", type(e).__name__, e)
             wev, whist, wl = [], [], dict(pos=None, zone=None, bias=0, why="")
-        events = events + wev
+        try:
+            dev, dhist, day = day_trades(sym, cfg, m15, now, news)
+        except Exception as e:                        # engine 3 must never stop the others
+            log(sym, "day trade engine failed:", type(e).__name__, e)
+            dev, dhist, day = [], [], dict(pos=None, waiting=[])
+        events = events + wev + dev
         price = round((bid + ask) / 2, d)
         spread = round(ask - bid, d)
         stop_dist = LEVEL_STOP_ATR * live["atr"]
@@ -1010,7 +1087,7 @@ def run_once(force_snapshot=False):
         h4c = live["h4"].iloc[-130:]
         m15c = live["m15"].iloc[-96 * 3:]
         markers = []
-        for h in history + whist:
+        for h in history + whist + dhist:
             if h.get("filled") is not None:
                 markers.append(dict(t=int(h["filled"].timestamp()), kind="in", side=h.get("side", "buy")))
             if h.get("closed") is not None:
@@ -1030,12 +1107,13 @@ def run_once(force_snapshot=False):
             history=sorted([dict(setup=h["setup"].isoformat(), side=h.get("side", "buy"), engine=h.get("engine", "core"),
                                  entry=h["entry"], sl=h["sl"], tp=h["tp"], status=h["status"], r=h["r"],
                                  filled=iso(h.get("filled")), closed=iso(h.get("closed")), exit=h.get("exit"))
-                            for h in history[-12:] + whist[-12:]], key=lambda h: h["setup"], reverse=True),
+                            for h in history[-12:] + whist[-12:] + dhist[-20:]], key=lambda h: h["setup"], reverse=True),
             watch=dict(side="sell" if wp["side"] < 0 else "buy", entry=wp["entry"], sl=wp["sl"], tp=wp["tp"], rr=wp["rr"],
                        since=wp["setup"].isoformat(), why=wp["why"], tpWhy=wp["tpWhy"], zone=wp["zone"]) if wp else None,
             watchZone=dict(side="sell" if wz["side"] < 0 else "buy", lo=round(wz["lo"], d), hi=round(wz["hi"], d),
                            poc=round(wz["poc"], d), kind=wz["kind"]) if wz else None,
             levels=key_levels(live["m15"], live["h4"], now, price, d) if cfg["fx"] else None,
+            day={k: (v.isoformat() if isinstance(v, pd.Timestamp) else v) for k, v in day["pos"].items()} if day["pos"] else None, dayZones=day["waiting"],
             watchBias="up" if wl["bias"] > 0 else "down" if wl["bias"] < 0 else None, core=cfg.get("core", True),
             candles=[[int(t.timestamp()), round(r.o, d), round(r.h, d), round(r.l, d), round(r.c, d)] for t, r in h4c.iterrows()],
             candles15=[[int(t.timestamp()), round(r.o, d), round(r.h, d), round(r.l, d), round(r.c, d)] for t, r in m15c.iterrows()],
@@ -1044,17 +1122,26 @@ def run_once(force_snapshot=False):
             # a buy limit that is still waiting is still useful, however late the scan runs
             waiting = e["type"] == "signal" and p is not None and pd.Timestamp(e["t"]) == p["setup"]
             e["fresh"] = waiting or pd.Timestamp(e["t"]) >= now - pd.Timedelta(hours=ALERT_HOURS)
+            if e["type"].startswith("day_"):
+                x = e["data"]; late = (now - pd.Timestamp(e["t"])).total_seconds() / 60 > DAY_FRESH_MIN
+                s = 1 if x["side"] == "buy" else -1
+                gone = e["type"] == "day_signal" and ((price - x["sl"]) * s <= 0 or (price - x["tp1"]) * s >= 0)     # already at SL or TP1
+                e["notify"] = sym in DAY_ALERTS and not gone and (not late or (e["type"] in ("day_tp1", "day_exit") and e["fresh"]))
+                continue
             e["notify"] = e["fresh"] and e["type"] in ("signal", "fill", "trail", "exit", "expired", "watch_signal", "watch_exit")
         all_events += events
-        log(f"{sym}: {price:.{d}f}  {state_txt}  ({len(history)} core + {len(whist)} watch setups in {len(live['m15']) // 96} days, {source})")
+        log(f"{sym}: {price:.{d}f}  {state_txt}  ({len(history)} core + {len(whist)} watch + {len(dhist)} day setups in {len(live['m15']) // 96} days, {source})")
 
     fresh = [e for e in all_events if e["fresh"] and e["key"] not in sent]
     last_snap = state.get("last_snapshot", 0)
-    snap_due = force_snapshot or (time.time() - last_snap >= 55 * 60 if last_snap else now.minute < 15) or bool(fresh)
-    snapshot = dict(mode="Signals only: [CORE BUY] + [SETUP WATCH]", session=session_name(now), generatedAt=now.isoformat(),
+    # fresh charts when they matter, few saves otherwise (the free storage allows about 2,000 a month)
+    gap = 55 * 60 if now.weekday() >= 5 or not in_trading_hours(now) else 13 * 60 if session_name(now) == "London + New York" else 28 * 60
+    snap_due = force_snapshot or (time.time() - last_snap >= gap if last_snap else now.minute < 15) or bool(fresh)
+    snapshot = dict(mode="Signals only: [CORE BUY] + [SETUP WATCH] + [DAY TRADE]", session=session_name(now), generatedAt=now.isoformat(),
                     entry="30m confirmation" if CONFIRM_30M else "15m buy limit at the broken level",
                     markets=markets)
-    payload = dict(source="cloud", events=[{k: v for k, v in e.items() if k != "fresh"} for e in all_events][-200:])
+    all_events.sort(key=lambda e: e["t"])                      # the website takes the newest 300
+    payload = dict(source="cloud", events=[{k: v for k, v in e.items() if k != "fresh"} for e in all_events][-280:])
     if snap_due:
         payload["snapshot"] = snapshot
 

@@ -64,6 +64,7 @@ export function tradeText(t, f) {
 // "sold gold at 3598 sl 3606 tp 3576 0.02 lots" -> a trade to confirm. Questions are never turned into trades.
 export function parseTrade(text) {
   const t = String(text).replace(/(\d),(?=\d{3}(\D|$))/g, '$1');
+  if (/\b(if|wait(ing)?|going (in|to)|will|want|plan(ning)?|looking|maybe|signal|find|send)\b/i.test(t)) return null;    // a plan, not a trade yet
   if (/\?|\b(should|can|could|would|what if|if i|shall|is it|do i|thinking|how|what|why|when|closed?|exit(ed)?)\b/i.test(t)) return null;
   const side = /\b(sell|sold|short(ed)?)\b/i.test(t) ? 'sell' : /\b(buy|bought|long)\b/i.test(t) ? 'buy' : null, symbol = symbolIn(t);
   if (!side || !symbol) return null;
