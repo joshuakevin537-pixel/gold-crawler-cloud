@@ -31,6 +31,8 @@ import time
 import datetime as dt
 from zoneinfo import ZoneInfo
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 import pandas as pd
 import requests
@@ -90,9 +92,10 @@ def cached(key, ttl, fn):
 
 
 # ---------------------------------------------------------------- data
-def yahoo(sym, interval, rng):
+def yahoo(sym, interval, rng, wider=None):
+    """wider: a longer range to try when Yahoo answers with no candles (it did that for short gold ranges from 30 Dec 2026)."""
     last = None
-    for host, pause in (("query2", 0), ("query1", 0), ("query2", 5), ("query1", 12)):     # Yahoo sometimes refuses GitHub's shared servers for a moment
+    for host, pause, rng in (("query2", 0, rng), ("query1", 0, wider or rng), ("query2", 5, rng), ("query1", 12, wider or rng)):     # Yahoo sometimes refuses GitHub's shared servers for a moment
         time.sleep(pause)
         try:
             r = S.get(f"https://{host}.finance.yahoo.com/v8/finance/chart/{sym}",
@@ -101,11 +104,16 @@ def yahoo(sym, interval, rng):
                 raise RuntimeError(f"HTTP {r.status_code}")
             j = r.json()["chart"]["result"][0]
             q = j["indicators"]["quote"][0]
+            if not j.get("timestamp") or "open" not in q:
+                raise RuntimeError(f"no candles for range {rng}")
             df = pd.DataFrame({"o": q["open"], "h": q["high"], "l": q["low"], "c": q["close"],
                                "v": q.get("volume") or [0] * len(j["timestamp"])},
                               index=pd.to_datetime(j["timestamp"], unit="s", utc=True)).dropna(subset=["o", "h", "l", "c"])
             df["v"] = df["v"].fillna(0)
-            return df[~df.index.duplicated(keep="last")].sort_index()
+            df = df.sort_index()
+            step = {"1m": "1min", "15m": "15min", "1h": "1h"}.get(interval)
+            # Yahoo adds the newest trade as an extra row at an odd time: fold it into its candle, or it looks like a candle of its own
+            return df.groupby(df.index.floor(step)).agg(dict(o="first", h="max", l="min", c="last", v="sum")) if step else df[~df.index.duplicated(keep="last")]
         except Exception as e:  # try the other host
             last = e
     raise RuntimeError(f"Yahoo {sym} {interval}: {last}")
@@ -187,23 +195,60 @@ def gold_minutes():
     return None, None
 
 
+def fx_open(idx):
+    """False when brokers are closed: weekends, and 17:00 New York on 24 and 31 December until 17:00 the next day.
+    Yahoo still prints a few prices then; a fill or a stop on those is not real."""
+    t = idx.tz_convert(NY); d, h = t.weekday, t.hour; x = (t + pd.Timedelta(hours=7))          # the trading day starts at 17:00
+    holiday = ((x.month == 12) & (x.day == 25)) | ((x.month == 1) & (x.day == 1))
+    return np.asarray(~((d == 5) | ((d == 4) & (h >= 17)) | ((d == 6) & (h < 17)) | holiday))
+
+
 def gold_open(idx):
-    """False in the daily break (17:00-18:00 New York) and at the weekend."""
-    t = idx.tz_convert(NY); d, h = t.weekday, t.hour
-    return ~((h == 17) | (d == 5) | ((d == 4) & (h >= 17)) | ((d == 6) & (h < 18)))
+    """Like fx_open, and also closed in gold's daily break (17:00-18:00 New York)."""
+    return fx_open(idx) & np.asarray(idx.tz_convert(NY).hour != 17)
+
+
+def okx_gold(bar, minutes, count):
+    """Gold candles from OKX, the backup when Yahoo has none (100 a page, asked in parallel)."""
+    step = minutes * 60000; end = (int(time.time() * 1000) // step + 1) * step
+    def page(k):
+        for wait in (0, 1, 3):
+            time.sleep(wait)
+            try:
+                return S.get("https://www.okx.com/api/v5/market/history-candles", params=dict(instId="XAU-USDT-SWAP", bar=bar, limit=100, after=end - k * 100 * step), timeout=15).json()["data"]
+            except Exception:
+                pass
+        raise RuntimeError(f"OKX gold {bar} unavailable")
+    with ThreadPoolExecutor(4) as pool:
+        rows = [x for p in pool.map(page, range(math.ceil(count / 100))) for x in p]
+    df = pd.DataFrame([[int(k[0])] + [float(v) for v in k[1:6]] for k in rows], columns=["t", "o", "h", "l", "c", "v"])
+    df.index = pd.to_datetime(df.pop("t"), unit="ms", utc=True)
+    return df[~df.index.duplicated()].sort_index()
+
+
+def gold_backup(spot, quote_time):
+    """Everything from OKX, moved to spot at the moment of the last spot quote."""
+    h1, m15 = okx_gold("1H", 60, 2400), okx_gold("15m", 15, 4000)
+    at = pd.Timestamp(quote_time, unit="s", tz="UTC"); ref, _ = gold_minutes()
+    near = ref["c"][ref.index <= at] if ref is not None else []
+    off = spot - float(near.iloc[-1] if len(near) else m15["c"][m15.index + pd.Timedelta(minutes=15) <= at + pd.Timedelta(minutes=15)].iloc[-1])
+    for df in (h1, m15):
+        df[["o", "h", "l", "c"]] += off
+    return h1[gold_open(h1.index)], m15[gold_open(m15.index)], f"OKX gold shifted {off:+.2f} to spot (backup)"
 
 
 def gold_live(h1, m15, m1, spot, quote_time, live=None):
     """Moves futures candles to spot and rebuilds the minutes Yahoo does not have yet. Returns (h1, m15, note)."""
     q, hr = pd.Timedelta(minutes=15), pd.Timedelta(hours=1); agg = dict(o="first", h="max", l="min", c="last", v="sum")
+    need = 15
+    if m1 is None:                                                            # no 1-minute futures: the closes of the finished 15M candles will do
+        m1 = m15.iloc[:-1].copy(); m1.index = m1.index + pd.Timedelta(minutes=14); need = 8
     have = m1.index[-1]                                                      # futures are complete up to this minute
-    m15 = m15.groupby(m15.index.floor("15min")).agg(agg)                       # Yahoo adds the newest trade as an extra row
-    h1 = h1.groupby(h1.index.floor("1h")).agg(agg)
     ref, name = live if live else gold_minutes()
     fresh = time.time() - quote_time < 180
     if ref is not None and fresh:
         both = pd.concat([m1["c"], ref["c"]], axis=1, keys=["f", "r"]).dropna().iloc[-60:]
-        if len(both) >= 15:
+        if len(both) >= need:
             off = spot - float(ref["c"].iloc[-1]); basis = off + float((both["r"] - both["f"]).median())
             if abs(basis) < 0.05 * spot:
                 for df in (h1, m15):
@@ -224,15 +269,24 @@ def gold_live(h1, m15, m1, spot, quote_time, live=None):
         h1, m15 = h1.copy(), m15.copy()
         for df in (h1, m15):
             df[["o", "h", "l", "c"]] += basis
-    return h1, m15, f"shifted {basis:+.2f} to spot, 10 minutes late"
+    return h1, m15, f"shifted {basis:+.2f} to spot, " + ("10 minutes late" if fresh else "market closed")
 
 
 def load_market(sym, cfg):
     """Returns (d1, h4, m15, quote, source). Candle index = candle OPEN time in UTC."""
     if cfg["fx"]:
-        h1 = cached(sym + "h1", 600, lambda: yahoo(cfg["yahoo"], "1h", "730d"))
-        m15 = cached(sym + "m15", 50, lambda: yahoo(cfg["yahoo"], "15m", "60d"))
         source = "Yahoo " + cfg["yahoo"]
+        try:
+            h1 = cached(sym + "h1", 600, lambda: yahoo(cfg["yahoo"], "1h", "730d"))
+            m15 = cached(sym + "m15", 50, lambda: yahoo(cfg["yahoo"], "15m", "60d", "1mo"))
+            h1, m15 = h1[fx_open(h1.index)], m15[fx_open(m15.index)]
+        except Exception as e:
+            if sym != "XAUUSD":
+                raise
+            log("Yahoo gold failed, using OKX:", e)
+            bid, ask, qt = spot_quote(cfg["spot"])
+            h1, m15, source = gold_backup((bid + ask) / 2, qt)
+            return resample_ny(h1, 24), resample_ny(h1, 4), m15, (bid, ask, qt), source
         try:
             if not cfg.get("spot"):
                 raise ValueError("no live quote feed")
@@ -241,7 +295,12 @@ def load_market(sym, cfg):
             bid = ask = float(m15["c"].iloc[-1]); qt = m15.index[-1].timestamp()
         if sym == "XAUUSD":
             # Yahoo only has COMEX gold futures (GC=F): above spot, and 10 minutes late. See gold_live.
-            m1 = cached(sym + "m1", 50, lambda: yahoo(cfg["yahoo"], "1m", "1d"))
+            try:
+                m1 = cached(sym + "m1", 50, lambda: yahoo(cfg["yahoo"], "1m", "1d", "7d"))
+                m1 = m1[gold_open(m1.index)]
+                m1 = m1 if len(m1) else None
+            except Exception as e:                     # one missing feed must never take gold down
+                log("1-minute gold unavailable:", e); m1 = None
             h1, m15, note = gold_live(h1, m15, m1, (bid + ask) / 2, qt)
             source += " " + note
         h4, d1 = resample_ny(h1, 4), resample_ny(h1, 24)
@@ -1120,6 +1179,7 @@ def report_health(problems, state, now):
         text = ("🚨 <b>GOLD CRAWLER HEALTH ALERT</b>\n" + "\n".join("• " + html_escape(p) for p in problems[:12]) +
                 f"\n{now.tz_convert(KLA):%a %d %b %H:%M} Kampala · next reminder in {HEALTH_REPEAT_HOURS} h if still broken")
         if send_telegram(text):
+            log("HEALTH ALERT sent to Telegram")
             state["health"] = {"broken": True, "sig": sig, "at": time.time()}
             return
     state["health"] = {**h, "broken": True}

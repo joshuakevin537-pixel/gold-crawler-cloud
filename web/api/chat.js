@@ -149,9 +149,6 @@ export default async function handler(req, res) {
     `Markets (levels and setups from the last scan, ${store.receivedAt ? kla(store.receivedAt) : 'unknown'}):\n${Object.keys(mk).map(k => '- ' + marketText(k, mk[k], quotes[k])).join('\n')}`;
   // the last 15M candles of the market the chat is about, so "did it close below 3603?" can be answered
   const topic = [...messages].reverse().map(x => symbolIn(x.text)).find(Boolean) || open[0]?.symbol || 'XAUUSD';
-  const fresh = await Promise.race([candles15(topic).then(x => x.c), new Promise(r => setTimeout(r, 6000))]).catch(() => null);       // straight from the feed; the saved ones can be 30 minutes old
-  const c15 = ((fresh?.length ? fresh : mk[topic]?.candles15) || []).filter(c => c[0] + 900 <= Date.now() / 1000).slice(-12);
-  const bars = c15.length ? `\n\nLast closed 15M candles of ${topic} (Kampala open time: open high low close):\n` + c15.map(([t, ...p]) => `${kla(t * 1000).slice(-5)}: ${p.map(v => fmt(v, topic)).join(' ')} ${p[3] < p[0] ? 'bearish' : 'bullish'}`).join('\n') : '';
 
   if (/\btelegram\b/i.test(ask.text) && /\b(send|forward|push|put)\b/i.test(ask.text)) {
     const want = symbolIn(ask.text) || (messages.slice(-5).map(x => symbolIn(x.text)).filter(Boolean).at(-1)), list = Object.keys(mk).filter(k => !want || k === want).flatMap(k => signalsOf(k, mk[k]));
@@ -170,6 +167,9 @@ export default async function handler(req, res) {
   if (plan) return res.status(200).json({ ai: false, reply: checkTrade({ ...plan, lots: null }) || planCheck(plan, mk[plan.symbol], quotes[plan.symbol], rules) });
   if (!/\b(my|this|the) (trade|position|sl|stop)\b|\b(move|close|why|explain|what is|how)\b/i.test(ask.text) && (/\b(find|give|show|any|is there|there a|got|take|enter|check|now)\b.*\b(trade|setup|signal|entry|entries|buy|sell)\b/i.test(ask.text) || /\b(should|can|do) i (buy|sell|enter|trade|take)\b/i.test(ask.text)))
     return res.status(200).json({ ai: false, reply: verdict(topic, mk[topic], quotes[topic], rules) });
+  const fresh = await Promise.race([candles15(topic).then(x => x.c), new Promise(r => setTimeout(r, 6000))]).catch(() => null);       // straight from the feed; the saved ones can be 30 minutes old
+  const c15 = ((fresh?.length ? fresh : mk[topic]?.candles15) || []).filter(c => c[0] + 900 <= Date.now() / 1000).slice(-12);
+  const bars = c15.length ? `\n\nLast closed 15M candles of ${topic} (Kampala open time: open high low close):\n` + c15.map(([t, ...p]) => `${kla(t * 1000).slice(-5)}: ${p.map(v => fmt(v, topic)).join(' ')} ${p[3] < p[0] ? 'bearish' : 'bullish'}`).join('\n') : '';
   const check = `\n\nRULE CHECK for ${topic} right now (done in code, never contradict it):\n${verdict(topic, mk[topic], quotes[topic], rules)}\nLosing trades the user closed today: ${dayLosses(trades, rules.now)}.`;
   const reply = await askAI(KNOWLEDGE + '\n\n' + facts + bars + check, messages, Object.fromEntries(Object.keys(mk).map(k => [k, quotes[k]?.bid || mk[k].price])));
   if (reply) return res.status(200).json({ ai: true, reply: reply.text, model: reply.model });
